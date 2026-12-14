@@ -1,5 +1,7 @@
+# The driver gives in-flight requests up to 30 seconds and then each mount up
+# to 30 seconds to exit, so allow more than monit's default 30 seconds to stop.
 check process juicefs_volume_driver
   with pidfile /var/vcap/sys/run/juicefs-volume-driver/juicefs-volume-driver.pid
   start program "/var/vcap/jobs/juicefs-volume-driver/bin/ctl start"
-  stop program "/var/vcap/jobs/juicefs-volume-driver/bin/ctl stop"
+  stop program "/var/vcap/jobs/juicefs-volume-driver/bin/ctl stop" with timeout 75 seconds
   group vcap
