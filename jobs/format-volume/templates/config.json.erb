@@ -6,9 +6,13 @@
   raise 'missing juicefs database role' unless role
   user = blob.p('blobstore.admin_users').find { |u| u['username'] == 'juicefs' }
   raise 'missing juicefs blobstore user' unless user
+  trash_days = p('juicefs.volume.trash_days')
+  raise 'juicefs.volume.trash_days must be an integer from 0 to 36500' unless trash_days.is_a?(Integer) && trash_days.between?(0, 36500)
+  compression = p('juicefs.volume.compression')
+  raise 'juicefs.volume.compression must be lz4, zstd or none' unless ['lz4', 'zstd', 'none'].include?(compression)
   config = {
     postgres: {host: db.instances.first.address, port: db.p('databases.port').to_s, database: 'juicefs', user: role['name'], password: role['password']},
     blobstore: {hostname: blob.p('blobstore.hostname'), caFile: '/var/vcap/jobs/format-volume/config/webdav-ca.crt', port: blob.p('blobstore.port').to_s, user: user['username'], password: user['password']},
-    volume: {name: p('juicefs.volume.name')}
+    volume: {name: p('juicefs.volume.name'), trashDays: trash_days, compression: compression}
   }
 %><%= JSON.generate(config) %>

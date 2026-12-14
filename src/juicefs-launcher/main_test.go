@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"syscall"
 	"testing"
 
 	"github.com/cloudfoundry/juicefs-release/src/juicefs-launcher/fakes"
@@ -59,6 +60,93 @@ var _ = Describe("Launching JuiceFS", func() {
 		Expect(args).To(Equal([]string{"format", "--no-update", "--storage", "wasb", "--bucket", cfg.Storage.Bucket, "postgres://identity:@database.internal:5432/juicefs", "volume"}))
 		Expect(env).To(ContainElements("META_PASSWORD=db-secret", "ACCESS_KEY=account", "SSL_CERT_FILE=/var/vcap/packages/ca-certificates/certs/ca-certificates.crt"))
 		Expect(ch).To(Equal((<-chan os.Signal)(signals)))
+	})
+	Describe("trash retention and compression", func() {
+		const metaURL = "postgres://identity:@database.internal:5432/juicefs"
+		days := func(n int) *int { return &n }
+		It("formats a new filesystem with them, then converges the retention of an existing one", func() {
+			cfg.Volume.TrashDays = days(0)
+			cfg.Volume.Compression = "lz4"
+			Expect(launch("format")).To(Succeed())
+			Expect(runner.RunCallCount()).To(Equal(2))
+			executable, args, env, ch := runner.RunArgsForCall(0)
+			Expect(executable).To(Equal("/var/vcap/packages/juicefs/bin/juicefs"))
+			Expect(args).To(Equal([]string{"format", "--no-update", "--storage", "wasb", "--bucket", cfg.Storage.Bucket, "--trash-days", "0", "--compress", "lz4", metaURL, "volume"}))
+			Expect(ch).To(Equal((<-chan os.Signal)(signals)))
+			executable, args, configEnv, ch := runner.RunArgsForCall(1)
+			Expect(executable).To(Equal("/var/vcap/packages/juicefs/bin/juicefs"))
+			Expect(args).To(Equal([]string{"config", "--trash-days", "0", "--yes", metaURL}))
+			Expect(configEnv).To(Equal(env))
+			Expect(configEnv).To(ContainElement("META_PASSWORD=db-secret"))
+			Expect(ch).To(Equal((<-chan os.Signal)(signals)))
+		})
+		It("passes a nonzero retention to both commands", func() {
+			cfg.Volume.TrashDays = days(7)
+			cfg.Volume.Compression = "zstd"
+			Expect(launch("format")).To(Succeed())
+			_, args, _, _ := runner.RunArgsForCall(0)
+			Expect(args).To(ContainElements("--trash-days", "7", "--compress", "zstd"))
+			_, args, _, _ = runner.RunArgsForCall(1)
+			Expect(args).To(Equal([]string{"config", "--trash-days", "7", "--yes", metaURL}))
+		})
+		It("changes nothing about either setting when the configuration omits them", func() {
+			Expect(launch("format")).To(Succeed())
+			Expect(runner.RunCallCount()).To(Equal(1))
+			_, args, _, _ := runner.RunArgsForCall(0)
+			Expect(args).NotTo(ContainElements("--trash-days", "--compress"))
+		})
+		It("reads both settings from the rendered configuration", func() {
+			Expect(os.WriteFile(path, []byte(`{"metadata":{"type":"postgres","host":"database.internal","user":"identity","database":"juicefs"},"storage":{"type":"wasb","bucket":"https://container.blob.core.windows.net","access_key":"account"},"volume":{"name":"volume","trashDays":3,"compression":"none"}}`), 0600)).To(Succeed())
+			Expect(runWith("format", path, runner, signals, nil)).To(Succeed())
+			_, args, _, _ := runner.RunArgsForCall(0)
+			Expect(args).To(ContainElements("--trash-days", "3", "--compress", "none"))
+		})
+		It("leaves them out of mounts and quotas", func() {
+			cfg.Volume.TrashDays = days(0)
+			cfg.Volume.Compression = "lz4"
+			Expect(launch("mount")).To(Succeed())
+			Expect(launch("quota", "/cf-volumes/instance", "2", "100")).To(Succeed())
+			Expect(runner.RunCallCount()).To(Equal(2))
+			for call := 0; call < 2; call++ {
+				_, args, _, _ := runner.RunArgsForCall(call)
+				Expect(args).NotTo(ContainElements("--trash-days", "--compress", "config"))
+			}
+		})
+		DescribeTable("rejects settings JuiceFS or this release cannot honor before running anything", func(retention *int, compression string) {
+			cfg.Volume.TrashDays = retention
+			cfg.Volume.Compression = compression
+			Expect(launch("format")).To(MatchError(MatchRegexp("invalid (trash days|compression)")))
+			Expect(runner.RunCallCount()).To(BeZero())
+		},
+			Entry("negative retention", days(-1), "lz4"),
+			Entry("retention above 36500 days", days(36501), "lz4"),
+			Entry("unknown compression", days(0), "gzip"),
+			Entry("compression in the wrong case", days(0), "LZ4"),
+		)
+		It("accepts the largest retention", func() {
+			cfg.Volume.TrashDays = days(36500)
+			Expect(launch("format")).To(Succeed())
+		})
+		It("does not converge the retention when the format fails", func() {
+			cfg.Volume.TrashDays = days(0)
+			runner.RunReturnsOnCall(0, errors.New("backend unavailable"))
+			Expect(launch("format")).To(MatchError("backend unavailable"))
+			Expect(runner.RunCallCount()).To(Equal(1))
+		})
+		It("names the config command when it fails", func() {
+			cfg.Volume.TrashDays = days(0)
+			runner.RunReturnsOnCall(1, errors.New("exit status 1"))
+			Expect(launch("format")).To(MatchError("juicefs config: exit status 1"))
+		})
+		It("does not start the config command after a stop signal", func() {
+			cfg.Volume.TrashDays = days(0)
+			runner.RunStub = func(string, []string, []string, <-chan os.Signal) error {
+				signals <- syscall.SIGTERM
+				return nil
+			}
+			Expect(launch("format")).To(MatchError("stopped by terminated before juicefs config"))
+			Expect(runner.RunCallCount()).To(Equal(1))
+		})
 	})
 	It("mounts only the requested subdirectory in the foreground", func() {
 		cfg.Volume.Subdir = "/cf-volumes/instance"

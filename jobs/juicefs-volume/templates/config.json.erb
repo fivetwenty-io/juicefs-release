@@ -10,6 +10,10 @@
     name = volume.p('juicefs.volume.name')
   end
   raise 'JuiceFS metadata and storage settings are required' if metadata.empty? || storage.empty?
+  trash_days = p('juicefs.volume.trash_days')
+  raise 'juicefs.volume.trash_days must be an integer from 0 to 36500' unless trash_days.is_a?(Integer) && trash_days.between?(0, 36500)
+  compression = p('juicefs.volume.compression')
+  raise 'juicefs.volume.compression must be lz4, zstd or none' unless ['lz4', 'zstd', 'none'].include?(compression)
   if_link('azure_postgres_proxy') do |proxy|
     raise 'Azure PostgreSQL proxy requires postgres metadata without a password' unless metadata['type'] == 'postgres' && metadata.fetch('password', '').empty?
     raise 'Azure PostgreSQL proxy must be colocated' unless proxy.instances.any? { |instance| instance.id == spec.id }
@@ -18,6 +22,6 @@
   config = {
     metadata: metadata,
     storage: storage.merge('caFile' => '/var/vcap/jobs/juicefs-volume/config/webdav-ca.crt'),
-    volume: {name: name, mountPoint: p('juicefs.volume.mount_point'), cacheDir: '/var/vcap/data/juicefs-volume/cache', subdir: ''}
+    volume: {name: name, mountPoint: p('juicefs.volume.mount_point'), cacheDir: '/var/vcap/data/juicefs-volume/cache', subdir: '', trashDays: trash_days, compression: compression}
   }
 %><%= JSON.generate(config) %>

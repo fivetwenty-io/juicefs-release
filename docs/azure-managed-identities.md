@@ -205,7 +205,7 @@ upstream cf-deployment commands above.
 Bootstrap initialization now runs in the supervised mount launcher, rather than
 `pre-start`, so Monit can start the colocated proxy concurrently. It retries
 `format --no-update` on `spec.bootstrap` and fails if initialization cannot
-complete. Existing filesystems are never reconfigured by this step.
+complete. On an existing filesystem, this step changes only the trash retention.
 
 Changing properties does not migrate metadata, objects, or stored filesystem
 credentials. For an existing key/SAS-authenticated Azure volume, explicitly update

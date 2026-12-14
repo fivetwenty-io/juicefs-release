@@ -51,8 +51,9 @@ With the non-HA validation ops file, `juicefs` has two singleton instance groups
 The backend group updates first, using BOSH's default serial instance-group
 updates. The mount initializes missing filesystem metadata in its supervised launcher, only
 on `spec.bootstrap` when `juicefs.volume.initialize` is enabled.
-`juicefs format --no-update` leaves existing filesystems unchanged; backend errors
-fail startup.
+`juicefs format --no-update` leaves existing filesystems unchanged, and
+`juicefs config --trash-days` then brings only their trash retention to
+`juicefs.volume.trash_days`. Backend errors fail startup.
 
 The default CF runtime-config adds the volume driver to upstream cf-deployment's
 `diego-cell` group; an instant-bosh compatibility variant targets its consolidated
@@ -343,6 +344,22 @@ not rewrite an existing filesystem's storage settings or copy metadata/objects.
 
 The linked PostgreSQL/WebDAV configuration is validated on the live POC;
 MySQL/S3/Azure Blob support has configuration tests but has not been integration-tested.
+
+### Trash and compression
+
+The release turns JuiceFS trash off, so removed files and the slices that
+overwrites leave behind give their space back to the object store without a
+retention period. Set these properties on `juicefs-volume`, or on the
+`format-volume` errand if you use it to initialize the filesystem:
+
+| Property | Default | Purpose |
+| --- | --- | --- |
+| `juicefs.volume.trash_days` | `0` | Trash retention in days, from 0 to 36500. The mount that initializes the filesystem applies it to new and existing filesystems on every start. |
+| `juicefs.volume.compression` | `lz4` | Block compression of a new filesystem, one of `lz4`, `zstd`, or `none`. An existing filesystem keeps its own, because JuiceFS cannot change it. |
+
+With the default, files that an app deletes cannot be recovered from `/.trash`.
+Set a positive `trash_days` if you need that safety net, and expect deleted data
+to hold object-store space for that long.
 
 ### Azure Blob Storage
 

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -43,8 +44,82 @@ type config struct {
 		// AllSquash, when set as "<uid>:<gid>", makes a mount present every
 		// caller to JuiceFS as that one account.
 		AllSquash string `json:"allSquash"`
+		// TrashDays is the trash retention that format gives a new filesystem
+		// and config converges on an existing one. Without it, the launcher
+		// leaves the retention to JuiceFS.
+		TrashDays *int `json:"trashDays"`
+		// Compression is the block compression of a new filesystem. JuiceFS
+		// cannot change it on an existing filesystem. Without it, JuiceFS
+		// picks its default.
+		Compression string `json:"compression"`
 	} `json:"volume"`
 }
+
+// maxTrashDays keeps the retention far below the point where JuiceFS's
+// time.Duration arithmetic for trash expiry overflows.
+const maxTrashDays = 36500
+
+// compressions are the algorithms JuiceFS accepts for format --compress.
+var compressions = []string{"lz4", "zstd", "none"}
+
+// formatSettings validates the trash retention and compression for a format.
+func formatSettings(cfg config) error {
+	if days := cfg.Volume.TrashDays; days != nil && (*days < 0 || *days > maxTrashDays) {
+		return fmt.Errorf("invalid trash days %d: want 0 to %d", *days, maxTrashDays)
+	}
+	if c := cfg.Volume.Compression; c != "" && !slices.Contains(compressions, c) {
+		return fmt.Errorf("invalid compression %q: want lz4, zstd or none", c)
+	}
+	return nil
+}
+
+// formatCommands returns the juicefs runs that initialize a filesystem.
+// format --no-update creates a missing filesystem with the retention and
+// compression, and does nothing to an existing one. config then brings the
+// retention of an existing filesystem to the configured value, and prints
+// "Nothing changed." when it already matches. --yes answers the prompt that
+// JuiceFS shows when trash is turned off, because the launcher has no terminal.
+func formatCommands(cfg config, metaURL string) ([][]string, error) {
+	if err := formatSettings(cfg); err != nil {
+		return nil, err
+	}
+	format := []string{"format", "--no-update", "--storage", cfg.Storage.Type, "--bucket", cfg.Storage.Bucket}
+	if cfg.Volume.TrashDays != nil {
+		format = append(format, "--trash-days", strconv.Itoa(*cfg.Volume.TrashDays))
+	}
+	if cfg.Volume.Compression != "" {
+		format = append(format, "--compress", cfg.Volume.Compression)
+	}
+	commands := [][]string{append(format, metaURL, cfg.Volume.Name)}
+	if cfg.Volume.TrashDays != nil {
+		commands = append(commands, []string{"config", "--trash-days", strconv.Itoa(*cfg.Volume.TrashDays), "--yes", metaURL})
+	}
+	return commands, nil
+}
+
+// runSequence runs the commands in order and stops at the first failure. A stop
+// signal that arrives between two commands stops the sequence before the next
+// one starts, so a launcher that was told to stop never begins another step.
+func runSequence(runner command.Runner, commands [][]string, env []string, signals <-chan os.Signal) error {
+	for i, args := range commands {
+		if i > 0 {
+			select {
+			case sig := <-signals:
+				return fmt.Errorf("stopped by %s before juicefs %s", sig, args[0])
+			default:
+			}
+		}
+		if err := runner.Run(juicefsBinary, args, env, signals); err != nil {
+			if i > 0 {
+				return fmt.Errorf("juicefs %s: %w", args[0], err)
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+const juicefsBinary = "/var/vcap/packages/juicefs/bin/juicefs"
 
 // validateSquash accepts "<uid>:<gid>" where both IDs are from 1 to
 // 2147483647. The SQL metadata engines map JuiceFS's 32-bit unsigned IDs to a
@@ -187,24 +262,26 @@ func runWith(mode, configPath string, runner command.Runner, signals <-chan os.S
 	if err := validateStorage(cfg.Storage.Type, cfg.Storage.Bucket); err != nil {
 		return err
 	}
-	var args []string
+	var commands [][]string
 	switch mode {
 	case "format":
-		args = []string{"format", "--no-update", "--storage", cfg.Storage.Type, "--bucket", cfg.Storage.Bucket, metaURL, cfg.Volume.Name}
+		if commands, err = formatCommands(cfg, metaURL); err != nil {
+			return err
+		}
 	case "mount":
-		args = []string{"mount", "--foreground", "--subdir", cfg.Volume.Subdir, "--cache-dir", cfg.Volume.CacheDir, "--cache-size", fmt.Sprint(cfg.Volume.CacheSizeMiB), "--backup-meta", "0", "--no-usage-report"}
+		args := []string{"mount", "--foreground", "--subdir", cfg.Volume.Subdir, "--cache-dir", cfg.Volume.CacheDir, "--cache-size", fmt.Sprint(cfg.Volume.CacheSizeMiB), "--backup-meta", "0", "--no-usage-report"}
 		if cfg.Volume.AllSquash != "" {
 			if err := validateSquash(cfg.Volume.AllSquash); err != nil {
 				return err
 			}
 			args = append(args, "--all-squash", cfg.Volume.AllSquash)
 		}
-		args = append(args, metaURL, cfg.Volume.MountPoint)
+		commands = [][]string{append(args, metaURL, cfg.Volume.MountPoint)}
 	case "quota":
 		if len(extra) != 3 || !strings.HasPrefix(extra[0], "/cf-volumes/") || strings.Contains(extra[0], "..") {
 			return fmt.Errorf("quota requires instance path, capacity and inodes")
 		}
-		args = []string{"quota", "set", "--path", extra[0], "--capacity", extra[1], "--inodes", extra[2], metaURL}
+		commands = [][]string{{"quota", "set", "--path", extra[0], "--capacity", extra[1], "--inodes", extra[2], metaURL}}
 	default:
 		return fmt.Errorf("unknown mode %q", mode)
 	}
@@ -225,7 +302,7 @@ func runWith(mode, configPath string, runner command.Runner, signals <-chan os.S
 			return err
 		}
 	}
-	return runner.Run("/var/vcap/packages/juicefs/bin/juicefs", args, env, signals)
+	return runSequence(runner, commands, env, signals)
 }
 
 func main() {
