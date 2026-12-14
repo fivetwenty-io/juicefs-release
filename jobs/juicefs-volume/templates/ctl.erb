@@ -4,11 +4,25 @@ set -euo pipefail
 RUN_DIR=/var/vcap/sys/run/juicefs-volume
 LOG_DIR=/var/vcap/sys/log/juicefs-volume
 PIDFILE=${RUN_DIR}/juicefs-volume.pid
+MOUNT_POINT=<%= "'" + p('juicefs.volume.mount_point').gsub("'") { %q('\'') } + "'" %>
+
+# Monit runs start only when the pidfile process is gone, so a FUSE mount still
+# at the mount point belongs to a client that is no longer supervised. After a
+# crash it fails with "Transport endpoint is not connected", which breaks the
+# mount point check below, so detach it first.
+clear_stale_mount() {
+  if MOUNT_POINT=$MOUNT_POINT awk '$5 == ENVIRON["MOUNT_POINT"] {
+      for (i = 7; i < NF; i++) if ($i == "-") { if ($(i + 1) ~ /^fuse/) found = 1; break }
+    } END { exit !found }' /proc/self/mountinfo; then
+    umount -l "$MOUNT_POINT"
+  fi
+}
 
 case "${1:-}" in
   start)
     install -d -m 0755 "$RUN_DIR" "$LOG_DIR"
-    install -d -m 0755 "<%= p('juicefs.volume.mount_point') %>"
+    clear_stale_mount
+    install -d -m 0755 "$MOUNT_POINT"
     install -d -m 0700 /var/vcap/data/juicefs-volume/cache
     test -c /dev/fuse || { echo "/dev/fuse is unavailable" >&2; exit 1; }
     rm -f "$PIDFILE"
