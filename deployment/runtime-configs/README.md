@@ -43,6 +43,23 @@ The default is `1024` MiB; `0` disables the local disk cache. Budget cell disk
 space across all volumes mounted there. The setting takes effect when the driver
 mounts a volume and does not change the broker mount or service plan quotas.
 
+### Listen port
+
+The driver serves its HTTP API on the loopback interface of each cell, at port
+`7591` by default, and publishes that address to Diego in
+`/var/vcap/data/voldrivers`. If another volume driver or service on the cells
+already uses the port, set `juicefs.driver.listen_port` on the
+`juicefs-volume-driver` job to a free port between `1` and `65535`:
+
+```yaml
+properties:
+  juicefs:
+    driver:
+      listen_port: 7600
+```
+
+The listener and the published address change together when the driver restarts.
+
 ### Azure managed identities
 
 Apply [`operations/use-azure-managed-identities.yml`](operations/use-azure-managed-identities.yml)

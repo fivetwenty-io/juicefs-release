@@ -138,3 +138,25 @@ class AzureTemplatesTest < Minitest::Test
     refute_includes RenderContext.new('juicefs-volume').render('juicefs-volume', 'mount.erb'), 'juicefs-launcher format'
   end
 end
+
+class VolumeDriverTemplatesTest < Minitest::Test
+  def driver_ctl(props = {})
+    RenderContext.new('juicefs-volume-driver', props).render('juicefs-volume-driver', 'ctl.erb')
+  end
+
+  def test_driver_listens_on_the_default_loopback_port
+    ctl = driver_ctl
+    assert ctl.start_with?("#!/usr/bin/env bash\n"), 'shebang must be the first line'
+    assert_includes ctl, 'export JUICEFS_DRIVER_ADDR="127.0.0.1:7591"'
+  end
+
+  def test_driver_listens_on_the_configured_port
+    assert_includes driver_ctl('juicefs.driver.listen_port' => 7600), 'export JUICEFS_DRIVER_ADDR="127.0.0.1:7600"'
+  end
+
+  def test_driver_rejects_ports_outside_the_tcp_range
+    [0, 65536, -1, '7591', 7591.5, '7591"; id; "'].each do |port|
+      assert_raises(RuntimeError, "listen_port #{port.inspect}") { driver_ctl('juicefs.driver.listen_port' => port) }
+    end
+  end
+end

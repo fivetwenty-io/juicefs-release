@@ -113,11 +113,7 @@ func main() {
 	}
 	mux := d.routes()
 
-	addr := os.Getenv("JUICEFS_DRIVER_ADDR")
-	if addr == "" {
-		addr = "127.0.0.1:7591"
-	}
-	server := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	server := &http.Server{Addr: driverAddr(), Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	serverErr := make(chan error, 1)
 	go func() { serverErr <- server.ListenAndServe() }()
 	signals := make(chan os.Signal, 1)
@@ -245,6 +241,15 @@ func runCommandUntilSignal(cmd *exec.Cmd) error {
 	}
 }
 
+// driverAddr returns the address the driver listens on. The same address is
+// published to Diego so that both always agree.
+func driverAddr() string {
+	if addr := os.Getenv("JUICEFS_DRIVER_ADDR"); addr != "" {
+		return addr
+	}
+	return "127.0.0.1:7591"
+}
+
 func (d *driver) register() error {
 	return registerDriver("/var/vcap/data/voldrivers")
 }
@@ -253,14 +258,15 @@ func registerDriver(dir string) error {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
-	spec, err := json.Marshal(map[string]any{"Name": driverName, "Addr": "http://127.0.0.1:7591", "UniqueVolumeIds": false})
+	addr := "http://" + driverAddr()
+	spec, err := json.Marshal(map[string]any{"Name": driverName, "Addr": addr, "UniqueVolumeIds": false})
 	if err != nil {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(dir, driverName+".json"), spec, 0644); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, driverName+".spec"), []byte("http://127.0.0.1:7591"), 0644)
+	return os.WriteFile(filepath.Join(dir, driverName+".spec"), []byte(addr), 0644)
 }
 
 func (d *driver) load() error {
