@@ -46,7 +46,7 @@ properties:
     description: Broker API port.
     default: 8080
   juicefs.broker.mount_ready_timeout:
-    description: Seconds to wait for the full JuiceFS root mount to appear.
+    description: Seconds the broker waits for the full JuiceFS root mount to appear before it gives up and exits, so that Monit starts it again. The wait runs after Monit has started the broker, which therefore counts as running while it waits.
     default: 60
   juicefs.broker.username:
     description: Basic-auth username CAPI uses for broker requests.

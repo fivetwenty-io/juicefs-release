@@ -117,6 +117,10 @@ it opens `/dev/fuse` and mounts without requiring `fusermount`. The earlier BPM-
 failed to open `/dev/fuse` inside the container (`operation not permitted`);
 running outside BPM avoids that isolated device namespace and makes the mount
 visible in the host mount namespace.
+The broker's `ctl start` returns at once. A detached process, started by the
+script's `serve` command, waits up to `juicefs.broker.mount_ready_timeout` for the
+mount and then execs the broker, so the pidfile holds the broker's pid and Monit
+never waits on a mount that depends on bosh-dns, which is queued behind it.
 The certificate variable uses `update_mode: converge` so a config server can
 regenerate it when generation options change. This option is not honored when
 using a local `--vars-store` with `bosh create-env`.
