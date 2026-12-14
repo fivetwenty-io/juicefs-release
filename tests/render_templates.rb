@@ -113,6 +113,22 @@ class AzureTemplatesTest < Minitest::Test
     assert_equal @metadata, cfg['metadata']
   end
 
+  def test_driver_squashes_to_the_broker_directory_owner_by_default
+    render = ->(props) { JSON.parse(RenderContext.new('juicefs-volume-driver', props, {'juicefs_volume' => @volume}).render('juicefs-volume-driver', 'config.json.erb'))['volume'] }
+    assert_equal '2000:2000', render.call({})['allSquash']
+    assert_equal '3000:3001', render.call({'juicefs.driver.all_squash' => '3000:3001'})['allSquash']
+    assert_equal '', render.call({'juicefs.driver.all_squash' => ''})['allSquash']
+    assert_equal '2147483647:1', render.call({'juicefs.driver.all_squash' => '2147483647:1'})['allSquash']
+  end
+
+  def test_driver_rejects_an_all_squash_account_the_metadata_engine_cannot_store
+    ['2000', '2000:', ':2000', 'a:b', '-1:2000', '2000:2000:1', '4294967294:4294967294', '2147483648:2000', '2000:2147483648', '0:2000', '2000:0', 2000, true].each do |value|
+      assert_raises(RuntimeError, "all_squash #{value.inspect}") do
+        RenderContext.new('juicefs-volume-driver', {'juicefs.driver.all_squash' => value}, {'juicefs_volume' => @volume}).render('juicefs-volume-driver', 'config.json.erb')
+      end
+    end
+  end
+
   def test_proxy_bpm_locks_listener_credentials_and_verified_tls
     props = {'azure_postgres_auth_proxy.host' => 'server.postgres.database.azure.com'}
     render = ->(extra) { YAML.safe_load(RenderContext.new('azure-postgres-auth-proxy', props.merge(extra)).render('azure-postgres-auth-proxy', 'bpm.yml.erb'))['processes'].first }

@@ -66,6 +66,54 @@ var _ = Describe("Launching JuiceFS", func() {
 		_, args, _, _ := runner.RunArgsForCall(0)
 		Expect(args).To(ContainElements("--foreground", "--subdir", "/cf-volumes/instance", "--no-usage-report", "/mount"))
 	})
+	It("maps every user to the configured account on mount", func() {
+		Expect(launch("mount")).To(Succeed())
+		_, args, _, _ := runner.RunArgsForCall(0)
+		Expect(args).NotTo(ContainElement("--all-squash"))
+		cfg.Volume.AllSquash = "2000:2000"
+		cfg.Volume.CacheSizeMiB = 1024
+		Expect(launch("mount")).To(Succeed())
+		_, args, _, _ = runner.RunArgsForCall(1)
+		Expect(args).To(HaveExactElements(
+			"mount", "--foreground", "--subdir", "", "--cache-dir", "/cache", "--cache-size", "1024", "--backup-meta", "0", "--no-usage-report",
+			"--all-squash", "2000:2000", "postgres://identity:@database.internal:5432/juicefs", "/mount"))
+	})
+	It("does not squash users when it formats a filesystem or sets a quota", func() {
+		cfg.Volume.AllSquash = "2000:2000"
+		Expect(launch("format")).To(Succeed())
+		Expect(launch("quota", "/cf-volumes/instance", "2", "100")).To(Succeed())
+		for call := 0; call < runner.RunCallCount(); call++ {
+			_, args, _, _ := runner.RunArgsForCall(call)
+			Expect(args).NotTo(ContainElement("--all-squash"))
+		}
+	})
+	DescribeTable("accepts only uid:gid pairs that fit a signed 32-bit integer", func(value string, valid bool) {
+		cfg.Volume.AllSquash = value
+		err := launch("mount")
+		if valid {
+			Expect(err).NotTo(HaveOccurred())
+			Expect(runner.RunCallCount()).To(Equal(1))
+			return
+		}
+		Expect(err).To(MatchError(ContainSubstring("invalid all-squash")))
+		Expect(runner.RunCallCount()).To(BeZero())
+	},
+		Entry("typical account", "2000:2000", true),
+		Entry("largest IDs", "2147483647:2147483647", true),
+		Entry("missing gid", "2000", false),
+		Entry("empty gid", "2000:", false),
+		Entry("empty uid", ":2000", false),
+		Entry("non-numeric", "a:b", false),
+		Entry("negative", "-1:2000", false),
+		Entry("signed", "+2000:2000", false),
+		Entry("extra field", "2000:2000:1", false),
+		Entry("padded", " 2000:2000", false),
+		Entry("uid above the signed range", "2147483648:2000", false),
+		Entry("gid above the signed range", "2000:2147483648", false),
+		Entry("uid of the garden container root", "4294967294:4294967294", false),
+		Entry("uid 0, which JuiceFS replaces with the nobody account", "0:2000", false),
+		Entry("gid 0, which JuiceFS replaces with the nobody account", "2000:0", false),
+	)
 	DescribeTable("passes the configured disk cache size to mount", func(volume, expected string) {
 		data := `{"metadata":{"type":"postgres","host":"db","user":"user","database":"jfs"},"storage":{"type":"s3","bucket":"https://bucket.example"},"volume":` + volume + `}`
 		Expect(os.WriteFile(path, []byte(data), 0600)).To(Succeed())

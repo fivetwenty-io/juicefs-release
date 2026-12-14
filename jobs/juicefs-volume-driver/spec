@@ -33,3 +33,13 @@ properties:
   juicefs.driver.cache_size_mib:
     description: Local disk read cache size in MiB per mounted volume on each cell. Set to 0 to disable the disk cache.
     default: 1024
+  juicefs.driver.all_squash:
+    description: |
+      Account, as "<uid>:<gid>", that every user on the cell is mapped to on the
+      JuiceFS mounts (juicefs mount --all-squash). It must match the broker's
+      juicefs.broker.directory_uid and juicefs.broker.directory_gid, which own the
+      instance directories. Without the mapping, a create by a caller whose host
+      uid is above 2147483647, such as 4294967294, fails with EIO, because the SQL
+      metadata engines store user and group IDs in a signed 32-bit column. Empty
+      disables the mapping. Each ID must be from 1 to 2147483647.
+    default: "2000:2000"
