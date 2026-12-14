@@ -14,7 +14,9 @@ class RenderContext
 
   def initialize(job, properties = {}, links = {}, bootstrap = true)
     job_spec = YAML.load_file(File.join(ROOT, 'jobs', job, 'spec'))
-    @properties = job_spec.fetch('properties', {}).transform_values { |value| value['default'] }.merge(properties)
+    defaults = job_spec.fetch('properties', {}).transform_values { |value| value['default'] }
+    # BOSH treats a nil property as unset and uses the spec default.
+    @properties = defaults.merge(properties) { |_name, default, value| value.nil? ? default : value }
     @links = links
     @spec = OpenStruct.new(id: 'local-vm', bootstrap: bootstrap)
   end
@@ -156,6 +158,7 @@ class AzureTemplatesTest < Minitest::Test
     refute_includes RenderContext.new('juicefs-volume', props, {}, false).render('juicefs-volume', 'mount.erb'), 'juicefs-launcher format'
     refute_includes RenderContext.new('juicefs-volume').render('juicefs-volume', 'mount.erb'), 'juicefs-launcher format'
   end
+
 end
 
 class VolumeDriverTemplatesTest < Minitest::Test
@@ -215,11 +218,11 @@ class TrashAndCompressionTemplatesTest < Minitest::Test
   end
 
   def test_rejects_trash_days_and_compression_the_launcher_cannot_pass_to_juicefs
-    [-1, 36501, '7', 1.5, true, nil].each do |days|
+    [-1, 36501, '7', 1.5, true].each do |days|
       assert_raises(RuntimeError, "trash_days #{days.inspect}") { render_volume('juicefs.volume.trash_days' => days) }
       assert_raises(RuntimeError, "trash_days #{days.inspect}") { render_format('juicefs.volume.trash_days' => days) }
     end
-    ['gzip', 'LZ4', '', nil, 4].each do |compression|
+    ['gzip', 'LZ4', '', 4].each do |compression|
       assert_raises(RuntimeError, "compression #{compression.inspect}") { render_volume('juicefs.volume.compression' => compression) }
       assert_raises(RuntimeError, "compression #{compression.inspect}") { render_format('juicefs.volume.compression' => compression) }
     end
@@ -250,8 +253,16 @@ class BackgroundJobsTemplatesTest < Minitest::Test
     assert_equal false, render_driver('juicefs.driver.background_jobs' => true)['noBGJob']
   end
 
+  def test_nil_properties_fall_back_to_the_spec_defaults_like_bosh
+    volume = render_mounter('juicefs.volume.trash_days' => nil, 'juicefs.volume.compression' => nil, 'juicefs.volume.background_jobs' => nil)
+    assert_equal 0, volume['trashDays']
+    assert_equal 'lz4', volume['compression']
+    assert_equal false, volume['noBGJob']
+    assert_equal true, render_driver('juicefs.driver.background_jobs' => nil)['noBGJob']
+  end
+
   def test_rejects_values_that_are_not_booleans
-    ['true', 'false', 1, 0, nil, ''].each do |value|
+    ['true', 'false', 1, 0, ''].each do |value|
       assert_raises(RuntimeError, "volume #{value.inspect}") { render_mounter('juicefs.volume.background_jobs' => value) }
       assert_raises(RuntimeError, "driver #{value.inspect}") { render_driver('juicefs.driver.background_jobs' => value) }
     end
