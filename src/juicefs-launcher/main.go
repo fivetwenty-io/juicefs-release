@@ -302,7 +302,9 @@ func runWith(mode, configPath string, runner command.Runner, signals <-chan os.S
 			return err
 		}
 	case "mount":
-		args := []string{"mount", "--foreground", "--subdir", cfg.Volume.Subdir, "--cache-dir", cfg.Volume.CacheDir, "--cache-size", fmt.Sprint(cfg.Volume.CacheSizeMiB), "--backup-meta", "0", "--no-usage-report"}
+		// --no-agent is a global option, so it precedes the command. Each mount would
+		// otherwise take one of the 40 loopback ports from 6060 for a debug server.
+		args := []string{"--no-agent", "mount", "--foreground", "--subdir", cfg.Volume.Subdir, "--cache-dir", cfg.Volume.CacheDir, "--cache-size", fmt.Sprint(cfg.Volume.CacheSizeMiB), "--backup-meta", "0", "--no-usage-report"}
 		if cfg.Volume.AllSquash != "" {
 			if err := validateSquash(cfg.Volume.AllSquash); err != nil {
 				return err
