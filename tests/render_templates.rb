@@ -72,6 +72,40 @@ class FakeLink
   end
 end
 
+class VolumeLifecycleTemplatesTest < Minitest::Test
+  def render(template, properties = {})
+    RenderContext.new('juicefs-volume', properties).render('juicefs-volume', template)
+  end
+
+  def assert_valid_bash(script)
+    IO.popen(['bash', '-n'], 'r+', err: [:child, :out]) do |io|
+      io.write(script)
+      io.close_write
+      assert_equal '', io.read
+    end
+    assert $?.success?, 'rendered script is not valid bash'
+  end
+
+  def test_start_clears_a_stale_mount_before_creating_the_mount_point
+    ctl = render('ctl.erb')
+    assert_valid_bash(ctl)
+    start = ctl[ctl.index('  start)')..]
+    clear = start.index('clear_stale_mount')
+    create = start.index('install -d -m 0755 "$MOUNT_POINT"')
+    assert clear && create && clear < create, 'start must clear a stale mount before creating the mount point'
+    assert_includes ctl, 'umount -l "$MOUNT_POINT"'
+    pre_start = render('pre-start.erb')
+    assert_valid_bash(pre_start)
+    refute_includes pre_start, '/var/vcap/data/juicefs-volume/mount', 'pre-start runs before stale mount cleanup'
+  end
+
+  def test_mount_point_is_shell_quoted
+    ctl = render('ctl.erb', 'juicefs.volume.mount_point' => "/var/vcap/data/it's here")
+    assert_valid_bash(ctl)
+    assert_includes ctl, %q(MOUNT_POINT='/var/vcap/data/it'\''s here')
+  end
+end
+
 class AzureTemplatesTest < Minitest::Test
   def setup
     @metadata = {'type' => 'postgres', 'host' => 'server.postgres.database.azure.com', 'database' => 'juicefs', 'user' => 'identity', 'password' => ''}
