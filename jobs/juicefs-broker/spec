@@ -34,10 +34,10 @@ properties:
       capacity_gib: 0
       inodes: 0
   juicefs.broker.directory_uid:
-    description: Host UID owning newly provisioned directories; match the cell's mapped application UID.
+    description: Host UID owning newly provisioned directories; match the uid of juicefs.driver.all_squash on the cell's volume driver.
     default: 2000
   juicefs.broker.directory_gid:
-    description: Host GID owning newly provisioned directories; match the cell's mapped application GID.
+    description: Host GID owning newly provisioned directories; match the gid of juicefs.driver.all_squash on the cell's volume driver.
     default: 2000
   juicefs.broker.listen_addr:
     description: Broker listen address.
