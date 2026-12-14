@@ -53,6 +53,9 @@ type config struct {
 		// cannot change it on an existing filesystem. Without it, JuiceFS
 		// picks its default.
 		Compression string `json:"compression"`
+		// NoBGJob turns off the client's background jobs (trash expiry, slice
+		// cleanup, and stale session cleanup) for a mount that must not own them.
+		NoBGJob bool `json:"noBGJob"`
 	} `json:"volume"`
 }
 
@@ -305,6 +308,9 @@ func runWith(mode, configPath string, runner command.Runner, signals <-chan os.S
 				return err
 			}
 			args = append(args, "--all-squash", cfg.Volume.AllSquash)
+		}
+		if cfg.Volume.NoBGJob {
+			args = append(args, "--no-bgjob")
 		}
 		commands = [][]string{append(args, metaURL, cfg.Volume.MountPoint)}
 	case "quota":

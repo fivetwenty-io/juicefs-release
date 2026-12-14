@@ -92,8 +92,9 @@ var _ = Describe("Volume lifecycle", func() {
 		Expect(call(d.handleRemove, nameRequest{Name: testVolumeID})["Err"]).To(BeEmpty())
 		Expect(d.volumes).To(BeEmpty())
 	})
-	It("hands the configured user mapping to the launcher with each mount", func() {
+	It("hands the user mapping and the background job setting to the launcher with each mount", func() {
 		d.baseConfig["volume"].(map[string]any)["allSquash"] = "2000:2000"
+		d.baseConfig["volume"].(map[string]any)["noBGJob"] = true
 		create()
 		mounts.MountedReturns(true, nil)
 		Expect(call(d.handleMount, nameRequest{Name: testVolumeID})["Err"]).To(BeEmpty())
@@ -105,6 +106,7 @@ var _ = Describe("Volume lifecycle", func() {
 		}
 		Expect(json.Unmarshal(contents, &mountConfig)).To(Succeed())
 		Expect(mountConfig.Volume).To(HaveKeyWithValue("allSquash", "2000:2000"))
+		Expect(mountConfig.Volume).To(HaveKeyWithValue("noBGJob", true))
 		Expect(mountConfig.Volume).To(HaveKeyWithValue("subdir", testSubdir))
 	})
 	It("reports start failures without persisting a live mount", func() {

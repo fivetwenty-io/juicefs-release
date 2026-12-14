@@ -222,3 +222,35 @@ class TrashAndCompressionTemplatesTest < Minitest::Test
     end
   end
 end
+
+class BackgroundJobsTemplatesTest < Minitest::Test
+  METADATA = {'type' => 'postgres', 'host' => 'database.internal', 'database' => 'juicefs', 'user' => 'identity', 'password' => 'secret'}
+  STORAGE = {'type' => 's3', 'bucket' => 'https://objects.example.com/juicefs', 'access_key' => 'key', 'secret_key' => 'secret'}
+
+  def render_mounter(properties = {})
+    props = {'juicefs.metadata' => METADATA, 'juicefs.storage' => STORAGE}.merge(properties)
+    JSON.parse(RenderContext.new('juicefs-volume', props).render('juicefs-volume', 'config.json.erb'))['volume']
+  end
+
+  def render_driver(properties = {})
+    volume = FakeLink.new({'juicefs.metadata' => METADATA, 'juicefs.storage' => STORAGE, 'juicefs.volume.name' => 'volume'})
+    JSON.parse(RenderContext.new('juicefs-volume-driver', properties, {'juicefs_volume' => volume}).render('juicefs-volume-driver', 'config.json.erb'))['volume']
+  end
+
+  def test_the_broker_mount_owns_background_jobs_and_cell_mounts_do_not
+    assert_equal false, render_mounter['noBGJob']
+    assert_equal true, render_driver['noBGJob']
+  end
+
+  def test_each_mount_can_be_switched
+    assert_equal true, render_mounter('juicefs.volume.background_jobs' => false)['noBGJob']
+    assert_equal false, render_driver('juicefs.driver.background_jobs' => true)['noBGJob']
+  end
+
+  def test_rejects_values_that_are_not_booleans
+    ['true', 'false', 1, 0, nil, ''].each do |value|
+      assert_raises(RuntimeError, "volume #{value.inspect}") { render_mounter('juicefs.volume.background_jobs' => value) }
+      assert_raises(RuntimeError, "driver #{value.inspect}") { render_driver('juicefs.driver.background_jobs' => value) }
+    end
+  end
+end

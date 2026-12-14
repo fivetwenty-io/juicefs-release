@@ -24,6 +24,9 @@ properties:
   juicefs.driver.listen_port:
     description: Loopback TCP port of the driver HTTP API and of the address published to Diego in the volman spec file. Must not collide with another volume driver or service listening on the cell's loopback interface. Must be an integer from 1 to 65535.
     default: 7591
+  juicefs.driver.background_jobs:
+    description: Run the JuiceFS client background jobs (trash expiry, delayed and leaked slice cleanup, pending deletes, stale session cleanup) on the cell's per-volume mounts. Off by default, which passes --no-bgjob, so the broker's full-root mount is their only owner. Turn it on only if no juicefs-volume mount runs background jobs.
+    default: false
   juicefs.driver.mount_root:
     description: Root directory for per-volume JuiceFS FUSE mounts on the cell.
     default: /var/vcap/data/juicefs-volume-driver/mounts
