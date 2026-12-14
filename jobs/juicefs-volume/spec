@@ -51,3 +51,6 @@ properties:
   juicefs.volume.mount_point:
     description: FUSE mountpoint on the VM.
     default: /var/vcap/data/juicefs-volume/mount
+  juicefs.volume.stop_timeout:
+    description: Seconds a stop waits after TERM for the JuiceFS client to flush and exit before it detaches the mount and kills the client. JuiceFS forces its own exit 30 seconds after TERM and flushes once more first, so the value must be greater than 30. It must also be at most 240, so that the monit stop timeout of this value plus 15 seconds fits within the five minutes the BOSH agent waits for jobs to stop.
+    default: 120

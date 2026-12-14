@@ -1,5 +1,5 @@
 check process juicefs_volume
   with pidfile /var/vcap/sys/run/juicefs-volume/juicefs-volume.pid
   start program "/var/vcap/jobs/juicefs-volume/bin/ctl start"
-  stop program "/var/vcap/jobs/juicefs-volume/bin/ctl stop"
+  stop program "/var/vcap/jobs/juicefs-volume/bin/ctl stop" with timeout <%= p('juicefs.volume.stop_timeout') + 15 %> seconds
   group vcap

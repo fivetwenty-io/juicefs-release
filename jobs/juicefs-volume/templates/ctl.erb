@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
-
+<%
+  stop_timeout = p('juicefs.volume.stop_timeout')
+  unless stop_timeout.is_a?(Integer) && stop_timeout > 30 && stop_timeout <= 240
+    raise 'juicefs.volume.stop_timeout must be an integer greater than 30 and at most 240'
+  end
+%>
 RUN_DIR=/var/vcap/sys/run/juicefs-volume
 LOG_DIR=/var/vcap/sys/log/juicefs-volume
 PIDFILE=${RUN_DIR}/juicefs-volume.pid
 MOUNT_POINT=<%= "'" + p('juicefs.volume.mount_point').gsub("'") { %q('\'') } + "'" %>
+STOP_TIMEOUT=<%= stop_timeout %>
 
 # Monit runs start only when the pidfile process is gone, so a FUSE mount still
 # at the mount point belongs to a client that is no longer supervised. After a
@@ -16,6 +22,16 @@ clear_stale_mount() {
     } END { exit !found }' /proc/self/mountinfo; then
     umount -l "$MOUNT_POINT"
   fi
+}
+
+# The launcher runs JuiceFS as a child, and JuiceFS runs its FUSE server as a
+# child of its own supervisor, so a forced stop has to reach the whole tree.
+process_tree() {
+  local child
+  echo "$1"
+  for child in $(pgrep -P "$1" || true); do
+    process_tree "$child"
+  done
 }
 
 case "${1:-}" in
@@ -32,16 +48,29 @@ case "${1:-}" in
       2>> "$LOG_DIR/juicefs-volume.stderr.log"
     ;;
   stop)
+    pid=
     if [ -s "$PIDFILE" ]; then
       pid=$(<"$PIDFILE")
-      if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
-        # JuiceFS handles TERM by flushing and unmounting; Monit waits for the
-        # pidfile process to exit after this stop command returns.
-        kill -TERM "$pid" 2>/dev/null || true
-      else
-        rm -f "$PIDFILE"
+    fi
+    if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+      # The launcher forwards TERM to JuiceFS, which detaches the mount and
+      # flushes buffered writes before it exits. JuiceFS forces its own exit 30
+      # seconds after TERM, but it flushes again first, so allow longer.
+      kill -TERM "$pid" 2>/dev/null || true
+      for (( waited = 0; waited < STOP_TIMEOUT; waited++ )); do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 1
+      done
+      if kill -0 "$pid" 2>/dev/null; then
+        echo "JuiceFS did not exit within ${STOP_TIMEOUT} seconds of TERM; detaching the mount and killing it" \
+          >> "$LOG_DIR/juicefs-volume.stderr.log"
+        umount -l "$MOUNT_POINT" 2>/dev/null || true
+        mapfile -t pids < <(process_tree "$pid")
+        kill -KILL "${pids[@]}" 2>/dev/null || true
       fi
     fi
+    rm -f "$PIDFILE"
+    clear_stale_mount
     ;;
   *)
     echo "Usage: ctl {start|stop}" >&2
