@@ -24,7 +24,7 @@ Trash expiry, delayed slice cleanup, and stale session cleanup are background jo
 
 | Property | Job | Default | Effect |
 | --- | --- | --- | --- |
-| `juicefs.volume.trash_days` | `juicefs-volume`, `format-volume` | `0` | Trash retention in days. `0` turns trash off, so removed files and replaced slices are freed within seconds, with the owner's hourly job finishing anything the delete slots could not take. |
+| `juicefs.volume.trash_days` | `juicefs-volume`, `format-volume` | `0` | Trash retention in days. `0` turns trash off, so removed files and replaced slices are freed within seconds, with the broker mount's hourly job finishing anything the delete slots could not take. |
 | `juicefs.volume.compression` | `juicefs-volume`, `format-volume` | `lz4` | Block compression of a new filesystem, one of `lz4`, `zstd`, or `none`. |
 | `juicefs.volume.background_jobs` | `juicefs-volume` | `true` | Whether this mount runs the background jobs. |
 | `juicefs.driver.background_jobs` | `juicefs-volume-driver` | `false` | Whether the cell's per-volume mounts run the background jobs. `false` passes `--no-bgjob`. |
@@ -49,7 +49,7 @@ The launcher retries the format and config pair up to 60 times at 5-second inter
 
 ### What turning trash off changes
 
-With `trash_days: 0`, a removed file is deleted once no client holds it open, and the slices that overwrites and compaction replace are freed instead of waiting a day. The mount's delete workers usually finish this within seconds. They take only a limited number of files at a time, so when a burst of deletes fills every slot, the owner mount's hourly job finishes the rest, and that can take up to about two hours. On the first background run after the change, the owner mount also empties what the old retention left behind. That covers trash entries more than two hours old and every delayed slice. Removed files can no longer be recovered from `/.trash`, so restore lost data from backups.
+With `trash_days: 0`, a removed file is deleted once no client holds it open, and the slices that overwrites and compaction replace are freed instead of waiting a day. The mount's delete workers usually finish this within seconds. They take only a limited number of files at a time, so when a burst of deletes fills every slot, the broker mount's hourly job finishes the rest, and that can take up to about two hours. On the first background run after the change, the broker mount also empties what the old retention left behind. That covers trash entries more than two hours old and every delayed slice. Removed files can no longer be recovered from `/.trash`, so restore lost data from backups.
 
 ## Deprovisioning
 
@@ -61,7 +61,7 @@ When Cloud Controller deletes a service instance, the broker removes two things,
 
 The broker checks that each path is gone before it moves on. If either one is still there, the request fails and Cloud Controller retries it.
 
-The broker's mount deletes the removed objects in the background, and its delete workers usually free them within seconds. When all of the delete slots are busy, which can happen when an instance holds a very large number of files, the owner mount's hourly job finishes the work, and that can take up to about two hours. Deprovisioning therefore does not run `juicefs gc`. A gc run lists every object in the shared bucket, so its duration grows with the whole filesystem rather than with the instance. It would compete with every other instance for the object store, and it could outlast Cloud Controller's broker request timeout. With trash off, the owner's background jobs already handle what a gc run would add for one instance. Keep gc for the manual cleanup described below.
+The broker's mount deletes the removed objects in the background, and its delete workers usually free them within seconds. When all of the delete slots are busy, which can happen when an instance holds a very large number of files, the broker mount's hourly job finishes the work, and that can take up to about two hours. Deprovisioning therefore does not run `juicefs gc`. A gc run lists every object in the shared bucket, so its duration grows with the whole filesystem rather than with the instance. It would compete with every other instance for the object store, and it could outlast Cloud Controller's broker request timeout. With trash off, the broker mount's background jobs already handle what a gc run would add for one instance. Keep gc for the manual cleanup described below.
 
 Files that an app removed while trash was still on, and slices that compaction replaced in that period, are no longer part of the instance directory, so deprovisioning cannot find them. They expire with the rest of the trash. The same goes for the broker's first, pending record of an instance, which provisioning replaces with a rename once the instance is ready. With trash on, JuiceFS keeps the replaced copy, a few hundred bytes, in trash.
 
