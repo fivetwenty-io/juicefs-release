@@ -356,3 +356,90 @@ class BrokerControlScriptTest < Minitest::Test
     end
   end
 end
+
+class MountDnsWaitTest < Minitest::Test
+  POSTGRES = {'type' => 'postgres', 'host' => 'sql-db.service.cf.internal', 'database' => 'juicefs', 'user' => 'identity', 'password' => 'secret'}
+
+  def render(properties = {}, links = {}, bootstrap = true)
+    props = {'juicefs.volume.initialize' => true, 'juicefs.metadata' => POSTGRES}.merge(properties)
+    RenderContext.new('juicefs-volume', props, links, bootstrap).render('juicefs-volume', 'mount.erb')
+  end
+
+  def valid_bash?(script)
+    _out, _err, status = Open3.capture3('bash', '-n', stdin_data: script)
+    status.success?
+  end
+
+  # Runs the script with every path redirected into dir. getent resolves the
+  # host on the call numbered resolves_on, or never when that is nil.
+  def run_script(script, dir, resolves_on: nil)
+    bin = "#{dir}/bin"
+    FileUtils.mkdir_p(["#{bin}", "#{dir}/log"])
+    File.write("#{bin}/getent", "#!/bin/bash\nprintf '%s\\n' \"$2\" >> #{dir}/getent.args\n#{resolves_on ? "[ $(wc -l < #{dir}/getent.args) -ge #{resolves_on} ]" : 'false'}\n")
+    File.write("#{bin}/sleep", "#!/bin/bash\nexit 0\n")
+    File.write("#{bin}/install", "#!/bin/bash\nexit 0\n")
+    File.write("#{bin}/juicefs-launcher", "#!/bin/bash\necho \"$1\" >> #{dir}/launcher.calls\nexit 0\n")
+    FileUtils.chmod(0o755, Dir["#{bin}/*"])
+    path = script.gsub('/var/vcap/sys/log/juicefs-volume', "#{dir}/log").gsub('/var/vcap/packages/juicefs-launcher/bin/juicefs-launcher', "#{bin}/juicefs-launcher")
+    File.write("#{dir}/run.sh", path)
+    _out, err, status = Open3.capture3({'PATH' => "#{bin}:#{ENV['PATH']}"}, 'bash', "#{dir}/run.sh")
+    assert status.success?, err
+  end
+
+  def read(dir, name)
+    File.exist?("#{dir}/#{name}") ? File.read("#{dir}/#{name}") : ''
+  end
+
+  def test_waits_for_the_metadata_host_to_resolve_before_the_first_format
+    script = render
+    assert valid_bash?(script)
+    assert_includes script, 'getent hosts "$META_HOST"'
+    assert_operator script.index('getent hosts'), :<, script.index('juicefs-launcher format')
+    Dir.mktmpdir do |dir|
+      run_script(script, dir, resolves_on: 3)
+      assert_equal ['sql-db.service.cf.internal'] * 3, read(dir, 'getent.args').split("\n")
+      assert_equal %w[format mount], read(dir, 'launcher.calls').split
+      refute_includes read(dir, 'log/initialize.stderr.log'), 'trying format anyway'
+    end
+  end
+
+  def test_formats_anyway_when_the_host_never_resolves
+    Dir.mktmpdir do |dir|
+      run_script(render, dir)
+      assert_equal 30, read(dir, 'getent.args').split("\n").size
+      assert_equal %w[format mount], read(dir, 'launcher.calls').split
+      assert_includes read(dir, 'log/initialize.stderr.log'), 'sql-db.service.cf.internal did not resolve within 60 seconds; trying format anyway'
+    end
+  end
+
+  def test_quotes_the_metadata_host
+    host = 'a"b$(id)`x`.example'
+    script = render('juicefs.metadata' => POSTGRES.merge('host' => host))
+    assert valid_bash?(script)
+    assert_includes script, "META_HOST=#{Shellwords.escape(host)}\n"
+    refute_includes script, "getent hosts #{host}"
+    Dir.mktmpdir do |dir|
+      run_script(script, dir)
+      assert_equal [host], read(dir, 'getent.args').split("\n").uniq
+    end
+  end
+
+  def test_reads_the_host_from_the_linked_mounter_on_a_consumer
+    link = FakeLink.new({'juicefs.metadata' => POSTGRES.merge('host' => 'linked.example')})
+    assert_includes render({'juicefs.metadata' => {}}, {'juicefs_volume' => link}), "META_HOST=linked.example\n"
+  end
+
+  def test_skips_the_wait_when_there_is_no_name_to_resolve
+    {
+      'IPv4 literal' => render('juicefs.metadata' => POSTGRES.merge('host' => '10.0.0.5')),
+      'IPv6 literal' => render('juicefs.metadata' => POSTGRES.merge('host' => 'fd00::5')),
+      'no host' => render('juicefs.metadata' => {'type' => 'postgres'}),
+      'local Azure proxy' => render({}, {'azure_postgres_proxy' => FakeLink.new({'azure_postgres_auth_proxy.port' => 15432})}),
+      'not the bootstrap instance' => render({}, {}, false),
+      'initialization off' => render('juicefs.volume.initialize' => false)
+    }.each do |name, script|
+      assert valid_bash?(script), name
+      refute_includes script, 'getent', name
+    end
+  end
+end
