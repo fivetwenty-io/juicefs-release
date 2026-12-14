@@ -343,7 +343,7 @@ not rewrite an existing filesystem's storage settings or copy metadata/objects.
 The linked PostgreSQL/WebDAV configuration is validated on the live POC;
 MySQL/S3/Azure Blob support has configuration tests but has not been integration-tested.
 
-### Trash and compression
+### Trash, compression, and background jobs
 
 The release turns JuiceFS trash off, so removed files and the slices that
 overwrites leave behind give their space back to the object store without a
@@ -363,6 +363,20 @@ filesystem that stores no compression counts as `none`.
 With the default, files that an app deletes cannot be recovered from `/.trash`.
 Set a positive `trash_days` if you need that safety net, and expect deleted data
 to hold object-store space for that long.
+
+JuiceFS mounts also run background jobs about once an hour. They expire trash,
+free delayed and leaked slices, finish deletes that other clients left pending,
+and clean up stale sessions. One long-running mount should own them, and that is
+the full-root mount on the broker VM, so the cell driver's per-volume mounts
+start with `--no-bgjob`:
+
+| Property | Job | Default | Purpose |
+| --- | --- | --- | --- |
+| `juicefs.volume.background_jobs` | `juicefs-volume` | `true` | Runs the background jobs on the broker's full-root mount. |
+| `juicefs.driver.background_jobs` | `juicefs-volume-driver` | `false` | Runs them on each per-volume mount on a Diego cell. Turn it on only if no `juicefs-volume` mount runs them. |
+
+JuiceFS coordinates the jobs between clients, so leaving them on in more places
+does no damage, but it moves that work onto the cells.
 
 ### Azure Blob Storage
 

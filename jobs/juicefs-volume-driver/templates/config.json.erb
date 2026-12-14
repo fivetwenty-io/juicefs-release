@@ -9,9 +9,11 @@
   end
   cache_size_mib = p('juicefs.driver.cache_size_mib')
   raise 'juicefs.driver.cache_size_mib must be a non-negative integer' unless cache_size_mib.is_a?(Integer) && cache_size_mib >= 0
+  background_jobs = p('juicefs.driver.background_jobs')
+  raise 'juicefs.driver.background_jobs must be true or false' unless [true, false].include?(background_jobs)
   config = {
     metadata: metadata,
     storage: volume.p('juicefs.storage').merge('caFile' => '/var/vcap/jobs/juicefs-volume-driver/config/webdav-ca.crt'),
-    volume: {name: volume.p('juicefs.volume.name'), mountPoint: p('juicefs.driver.mount_root'), cacheDir: p('juicefs.driver.cache_root'), cacheSizeMiB: cache_size_mib, subdir: ''}
+    volume: {name: volume.p('juicefs.volume.name'), mountPoint: p('juicefs.driver.mount_root'), cacheDir: p('juicefs.driver.cache_root'), cacheSizeMiB: cache_size_mib, subdir: '', noBGJob: !background_jobs}
   }
 %><%= JSON.generate(config) %>

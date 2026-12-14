@@ -92,6 +92,21 @@ var _ = Describe("Volume lifecycle", func() {
 		Expect(call(d.handleRemove, nameRequest{Name: testVolumeID})["Err"]).To(BeEmpty())
 		Expect(d.volumes).To(BeEmpty())
 	})
+	It("keeps the background job setting in the configuration it hands to each mount", func() {
+		d.baseConfig["volume"].(map[string]any)["noBGJob"] = true
+		create()
+		mounts.MountedReturns(true, nil)
+		Expect(call(d.handleMount, nameRequest{Name: testVolumeID})["Err"]).To(BeEmpty())
+		_, args := factory.NewArgsForCall(0)
+		contents, err := os.ReadFile(args[1])
+		Expect(err).NotTo(HaveOccurred())
+		var mountConfig struct {
+			Volume map[string]any `json:"volume"`
+		}
+		Expect(json.Unmarshal(contents, &mountConfig)).To(Succeed())
+		Expect(mountConfig.Volume).To(HaveKeyWithValue("noBGJob", true))
+		Expect(mountConfig.Volume).To(HaveKeyWithValue("subdir", testSubdir))
+	})
 	It("reports start failures without persisting a live mount", func() {
 		create()
 		child.StartReturns(errors.New("exec failed"))

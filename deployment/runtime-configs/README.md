@@ -43,6 +43,24 @@ The default is `1024` MiB; `0` disables the local disk cache. Budget cell disk
 space across all volumes mounted there. The setting takes effect when the driver
 mounts a volume and does not change the broker mount or service plan quotas.
 
+### Background jobs
+
+JuiceFS mounts run background jobs about once an hour, such as trash expiry and
+slice cleanup. The mounts on Diego cells start with `--no-bgjob`, so the
+full-root mount on the broker VM, which stays up for the life of the service,
+owns that work. If you deploy the driver without a `juicefs-volume` mount that
+runs the jobs, set `juicefs.driver.background_jobs` on the
+`juicefs-volume-driver` job so that something does:
+
+```yaml
+properties:
+  juicefs:
+    driver:
+      background_jobs: true
+```
+
+The setting takes effect when the driver mounts a volume.
+
 ### Azure managed identities
 
 Apply [`operations/use-azure-managed-identities.yml`](operations/use-azure-managed-identities.yml)

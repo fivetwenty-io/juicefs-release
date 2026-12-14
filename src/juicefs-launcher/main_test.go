@@ -151,6 +151,35 @@ var _ = Describe("Launching JuiceFS", func() {
 			Expect(runner.RunCallCount()).To(Equal(1))
 		})
 	})
+	Describe("background jobs", func() {
+		It("turns them off for a mount that does not own them", func() {
+			cfg.Volume.CacheSizeMiB = 1024
+			Expect(launch("mount")).To(Succeed())
+			_, args, _, _ := runner.RunArgsForCall(0)
+			Expect(args).NotTo(ContainElement("--no-bgjob"))
+			cfg.Volume.NoBGJob = true
+			Expect(launch("mount")).To(Succeed())
+			_, args, _, _ = runner.RunArgsForCall(1)
+			Expect(args).To(HaveExactElements(
+				"mount", "--foreground", "--subdir", "", "--cache-dir", "/cache", "--cache-size", "1024", "--backup-meta", "0", "--no-usage-report",
+				"--no-bgjob", "postgres://identity:@database.internal:5432/juicefs", "/mount"))
+		})
+		It("leaves the flag out of other modes", func() {
+			cfg.Volume.NoBGJob = true
+			Expect(launch("format")).To(Succeed())
+			Expect(launch("quota", "/cf-volumes/instance", "2", "100")).To(Succeed())
+			for call := 0; call < runner.RunCallCount(); call++ {
+				_, args, _, _ := runner.RunArgsForCall(call)
+				Expect(args).NotTo(ContainElement("--no-bgjob"))
+			}
+		})
+		It("reads the setting from the rendered configuration", func() {
+			Expect(os.WriteFile(path, []byte(`{"metadata":{"type":"postgres","host":"database.internal","user":"identity","database":"juicefs"},"storage":{"type":"wasb","bucket":"https://container.blob.core.windows.net","access_key":"account"},"volume":{"name":"volume","mountPoint":"/mount","noBGJob":true}}`), 0600)).To(Succeed())
+			Expect(runWith("mount", path, runner, signals, func() error { return nil })).To(Succeed())
+			_, args, _, _ := runner.RunArgsForCall(0)
+			Expect(args).To(ContainElement("--no-bgjob"))
+		})
+	})
 	Describe("compression of an existing filesystem", func() {
 		var logs *bytes.Buffer
 		BeforeEach(func() {
