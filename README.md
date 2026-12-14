@@ -381,6 +381,10 @@ start with `--no-bgjob`:
 JuiceFS coordinates the jobs between clients, so leaving them on in more places
 does no damage, but it moves that work onto the cells.
 
+[Returning JuiceFS space to the object store](docs/space-reclamation.md) explains
+each setting, what deprovisioning frees, and how to check trash and run
+`juicefs gc` from the broker VM.
+
 ### Azure Blob Storage
 
 Use `deployment/operations/use-azure-blob.yml`, or configure the mounter's storage object:
