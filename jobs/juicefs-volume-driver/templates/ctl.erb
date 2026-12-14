@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
-
+<%
+  listen_port = p('juicefs.driver.listen_port')
+  raise 'juicefs.driver.listen_port must be an integer from 1 to 65535' unless listen_port.is_a?(Integer) && listen_port.between?(1, 65535)
+%>
 RUN_DIR=/var/vcap/sys/run/juicefs-volume-driver
 LOG_DIR=/var/vcap/sys/log/juicefs-volume-driver
 PIDFILE=${RUN_DIR}/juicefs-volume-driver.pid
@@ -10,6 +13,7 @@ case "${1:-}" in
     install -d -m 0750 "$RUN_DIR" "$LOG_DIR"
     rm -f "$PIDFILE"
     echo $$ > "$PIDFILE"
+    export JUICEFS_DRIVER_ADDR="127.0.0.1:<%= listen_port %>"
     exec /var/vcap/packages/cf-volume-driver/bin/cf-volume-driver \
       >> "$LOG_DIR/driver.stdout.log" 2>> "$LOG_DIR/driver.stderr.log"
     ;;

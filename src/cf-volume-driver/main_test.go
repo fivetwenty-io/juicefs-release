@@ -184,12 +184,29 @@ var _ = Describe("Volume lifecycle", func() {
 		Expect(err).To(HaveOccurred())
 	})
 	It("publishes driver discovery files and reports filesystem errors", func() {
+		GinkgoT().Setenv("JUICEFS_DRIVER_ADDR", "")
 		dir := GinkgoT().TempDir()
 		Expect(registerDriver(dir)).To(Succeed())
 		data, err := os.ReadFile(filepath.Join(dir, driverName+".json"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(data)).To(ContainSubstring("http://127.0.0.1:7591"))
 		Expect(registerDriver(filepath.Join(dir, driverName+".spec", "nested"))).NotTo(Succeed())
+	})
+	It("listens on and publishes the configured address", func() {
+		GinkgoT().Setenv("JUICEFS_DRIVER_ADDR", "")
+		Expect(driverAddr()).To(Equal("127.0.0.1:7591"))
+		GinkgoT().Setenv("JUICEFS_DRIVER_ADDR", "127.0.0.1:7600")
+		Expect(driverAddr()).To(Equal("127.0.0.1:7600"))
+		dir := GinkgoT().TempDir()
+		Expect(registerDriver(dir)).To(Succeed())
+		spec, err := os.ReadFile(filepath.Join(dir, driverName+".spec"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(spec)).To(Equal("http://127.0.0.1:7600"))
+		data, err := os.ReadFile(filepath.Join(dir, driverName+".json"))
+		Expect(err).NotTo(HaveOccurred())
+		var discovery map[string]any
+		Expect(json.Unmarshal(data, &discovery)).To(Succeed())
+		Expect(discovery).To(HaveKeyWithValue("Addr", "http://127.0.0.1:7600"))
 	})
 	It("rejects malformed requests to every volume endpoint", func() {
 		for _, handler := range []http.HandlerFunc{d.handleCreate, d.handleMount, d.handleUnmount, d.handleRemove, d.handleGet, d.handlePath} {
