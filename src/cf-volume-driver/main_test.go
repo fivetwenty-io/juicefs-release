@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -163,6 +164,35 @@ var _ = Describe("Volume lifecycle", func() {
 		call(d.handleMount, nameRequest{Name: testVolumeID})
 		d.unmountAll()
 		Expect(child.SignalCallCount()).To(Equal(1))
+	})
+	It("signals every active child before waiting for any of them on shutdown", func() {
+		// Each child exits only after both have been signaled, so a shutdown
+		// that waits for one child before signaling the next never finishes.
+		var signaled sync.WaitGroup
+		signaled.Add(2)
+		children := map[string]*fakes.FakeProcess{}
+		for _, id := range []string{testVolumeID, "0f0f3e4b-1c5d-4e2a-9b7f-2d8c6a4e1b3c"} {
+			proc, exit := &fakes.FakeProcess{}, make(chan error, 1)
+			proc.WaitStub = func() error { return <-exit }
+			proc.SignalStub = func(os.Signal) error {
+				signaled.Done()
+				go func() { signaled.Wait(); exit <- nil }()
+				return nil
+			}
+			children[id] = proc
+			d.volumes[id] = &volume{Subdir: "/cf-volumes/" + id, Mountpoint: filepath.Join(d.mountRoot, id), MountCount: 1, cmd: proc, done: make(chan error, 1)}
+			go func(done chan error) { done <- proc.Wait() }(d.volumes[id].done)
+		}
+		d.shutdownTimeout = time.Hour
+		stopped := make(chan struct{})
+		go func() { d.unmountAll(); close(stopped) }()
+		Eventually(stopped, 5*time.Second).Should(BeClosed())
+		for id, proc := range children {
+			Expect(proc.SignalArgsForCall(0)).To(Equal(syscall.SIGTERM))
+			Expect(proc.KillCallCount()).To(BeZero())
+			Expect(d.volumes[id].MountCount).To(BeZero())
+			Expect(d.volumes[id].cmd).To(BeNil())
+		}
 	})
 	It("kills and reaps a child that ignores graceful shutdown", func() {
 		create()

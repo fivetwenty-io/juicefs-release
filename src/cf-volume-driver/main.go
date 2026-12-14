@@ -474,16 +474,7 @@ func (d *driver) handleUnmount(w http.ResponseWriter, r *http.Request) {
 		write(w, errorResponse{})
 		return
 	}
-	if v.cmd != nil {
-		_ = v.cmd.Signal(syscall.SIGTERM)
-		select {
-		case <-v.done:
-		case <-time.After(d.processShutdownTimeout()):
-			_ = v.cmd.Kill()
-			<-v.done
-		}
-	}
-	v.cmd, v.done, v.MountCount, v.Mountpoint = nil, nil, 0, ""
+	d.stopMount(v)
 	if err := d.save(); err != nil {
 		write(w, errorResponse{Err: err.Error()})
 		return
@@ -517,13 +508,25 @@ func (d *driver) handleRemove(w http.ResponseWriter, r *http.Request) {
 	write(w, errorResponse{})
 }
 
+// unmountAll stops every mount at once, so a driver shutdown takes at most one
+// process shutdown timeout however many volumes the cell has mounted.
 func (d *driver) unmountAll() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	var stopping sync.WaitGroup
 	for _, v := range d.volumes {
-		if v.cmd == nil {
-			continue
+		if v.cmd != nil {
+			stopping.Go(func() { d.stopMount(v) })
 		}
+	}
+	stopping.Wait()
+	_ = d.save()
+}
+
+// stopMount asks the mount process to exit, kills it after the process
+// shutdown timeout, and clears the volume's mount state. The caller holds d.mu.
+func (d *driver) stopMount(v *volume) {
+	if v.cmd != nil {
 		_ = v.cmd.Signal(syscall.SIGTERM)
 		select {
 		case <-v.done:
@@ -531,9 +534,8 @@ func (d *driver) unmountAll() {
 			_ = v.cmd.Kill()
 			<-v.done
 		}
-		v.cmd, v.done, v.MountCount, v.Mountpoint = nil, nil, 0, ""
 	}
-	_ = d.save()
+	v.cmd, v.done, v.MountCount, v.Mountpoint = nil, nil, 0, ""
 }
 
 func (d *driver) handleGet(w http.ResponseWriter, r *http.Request) {
