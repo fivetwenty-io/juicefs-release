@@ -5,6 +5,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"net"
 	"net/url"
 	"os"
@@ -136,6 +137,35 @@ func validateSquash(value string) error {
 		}
 	}
 	return fmt.Errorf("invalid all-squash %q: want <uid>:<gid> with each ID from 1 to 2147483647", value)
+}
+
+// normalizeCompression maps the names JuiceFS accepts onto one spelling.
+// JuiceFS omits an empty algorithm from the stored settings, which means none.
+func normalizeCompression(value string) string {
+	if value = strings.ToLower(value); value != "" {
+		return value
+	}
+	return "none"
+}
+
+// reportCompressionDrift logs one line when the configured compression differs
+// from the one the filesystem was formatted with. The check is advisory, so a
+// failure to read the stored settings is logged and never fails the start.
+func reportCompressionDrift(runner command.Runner, configured, metaURL string, env []string, signals <-chan os.Signal) {
+	output, err := runner.Output(juicefsBinary, []string{"config", metaURL}, env, signals)
+	if err != nil {
+		log.Printf("cannot compare compression with the existing filesystem: juicefs config: %v", err)
+		return
+	}
+	var stored struct{ Compression string }
+	if err := json.Unmarshal(output, &stored); err != nil {
+		log.Printf("cannot compare compression with the existing filesystem: decode juicefs config output: %v", err)
+		return
+	}
+	configured, existing := normalizeCompression(configured), normalizeCompression(stored.Compression)
+	if configured != existing {
+		log.Printf("configured compression %q differs from the existing filesystem's compression %q; the filesystem keeps %q because JuiceFS cannot change compression after format", configured, existing, existing)
+	}
 }
 
 func metadataURL(cfg config) (string, error) {
@@ -302,7 +332,13 @@ func runWith(mode, configPath string, runner command.Runner, signals <-chan os.S
 			return err
 		}
 	}
-	return runSequence(runner, commands, env, signals)
+	if err := runSequence(runner, commands, env, signals); err != nil {
+		return err
+	}
+	if mode == "format" && cfg.Volume.Compression != "" {
+		reportCompressionDrift(runner, cfg.Volume.Compression, metaURL, env, signals)
+	}
+	return nil
 }
 
 func main() {
