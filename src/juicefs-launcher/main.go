@@ -171,7 +171,9 @@ func runWith(mode, configPath string, runner command.Runner, signals <-chan os.S
 	case "format":
 		args = []string{"format", "--no-update", "--storage", cfg.Storage.Type, "--bucket", cfg.Storage.Bucket, metaURL, cfg.Volume.Name}
 	case "mount":
-		args = []string{"mount", "--foreground", "--subdir", cfg.Volume.Subdir, "--cache-dir", cfg.Volume.CacheDir, "--cache-size", fmt.Sprint(cfg.Volume.CacheSizeMiB), "--backup-meta", "0", "--no-usage-report", metaURL, cfg.Volume.MountPoint}
+		// --no-agent is a global option, so it precedes the command. Each mount would
+		// otherwise take one of the 40 loopback ports from 6060 for a debug server.
+		args = []string{"--no-agent", "mount", "--foreground", "--subdir", cfg.Volume.Subdir, "--cache-dir", cfg.Volume.CacheDir, "--cache-size", fmt.Sprint(cfg.Volume.CacheSizeMiB), "--backup-meta", "0", "--no-usage-report", metaURL, cfg.Volume.MountPoint}
 	case "quota":
 		if len(extra) != 3 || !strings.HasPrefix(extra[0], "/cf-volumes/") || strings.Contains(extra[0], "..") {
 			return fmt.Errorf("quota requires instance path, capacity and inodes")

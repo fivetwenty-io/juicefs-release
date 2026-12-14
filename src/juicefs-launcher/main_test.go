@@ -66,6 +66,18 @@ var _ = Describe("Launching JuiceFS", func() {
 		_, args, _, _ := runner.RunArgsForCall(0)
 		Expect(args).To(ContainElements("--foreground", "--subdir", "/cf-volumes/instance", "--no-usage-report", "/mount"))
 	})
+	It("turns off the JuiceFS debug agent for mounts only", func() {
+		Expect(launch("mount")).To(Succeed())
+		_, args, _, _ := runner.RunArgsForCall(0)
+		// --no-agent is a global option, so it comes before the mount command.
+		Expect(args[:2]).To(Equal([]string{"--no-agent", "mount"}))
+		Expect(launch("format")).To(Succeed())
+		_, args, _, _ = runner.RunArgsForCall(1)
+		Expect(args).NotTo(ContainElement("--no-agent"))
+		Expect(launch("quota", "/cf-volumes/instance", "2", "100")).To(Succeed())
+		_, args, _, _ = runner.RunArgsForCall(2)
+		Expect(args).NotTo(ContainElement("--no-agent"))
+	})
 	DescribeTable("passes the configured disk cache size to mount", func(volume, expected string) {
 		data := `{"metadata":{"type":"postgres","host":"db","user":"user","database":"jfs"},"storage":{"type":"s3","bucket":"https://bucket.example"},"volume":` + volume + `}`
 		Expect(os.WriteFile(path, []byte(data), 0600)).To(Succeed())
