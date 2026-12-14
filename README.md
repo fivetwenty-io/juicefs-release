@@ -239,12 +239,15 @@ cf restart cf-env
 cf delete-service foobar -f --wait
 ```
 
-**Deprovisioning deletes the instance's files.** The broker uses JuiceFS `rmr
---skip-trash`, removes its instance record, and treats an already absent
-directory as successful cleanup. Unbinding alone does not delete files.
+**Deprovisioning deletes the instance's files.** The broker removes the instance
+directory and then its own instance record with JuiceFS `rmr --skip-trash`, so
+neither goes to trash, and it treats an already absent directory or record as
+successful cleanup. Unbinding alone does not delete files.
 Recursive deletion uses `juicefs.broker.deletion_threads` (default 4), rather
 than the CLI's 50-worker default, to limit metadata database connection pressure.
-The broker verifies the directory is absent before removing its instance record.
+The broker verifies that each path is absent after `rmr` returns, because `rmr`
+can exit successfully without deleting. If the directory or the record is still
+there, deprovisioning fails and Cloud Controller retries it.
 
 ## Plans and quotas
 
