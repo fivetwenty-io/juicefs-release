@@ -80,6 +80,34 @@ var _ = Describe("Service instance lifecycle", func() {
 		b.removeDirectory = os.RemoveAll
 		Expect(call(b.deprovision, "").Code).To(Equal(http.StatusOK))
 	})
+	It("removes the instance directory and then its record through the same removal", func() {
+		Expect(provision().Code).To(Equal(http.StatusCreated))
+		var removed []string
+		remove := func(path string) error {
+			removed = append(removed, path)
+			return os.RemoveAll(path)
+		}
+		b.removeDirectory, b.removeRecord = remove, remove
+		Expect(call(b.deprovision, "").Code).To(Equal(http.StatusOK))
+		Expect(removed).To(Equal([]string{filepath.Join(b.root, "cf-volumes", testInstanceID), b.metadataPath(testInstanceID)}))
+		Expect(b.metadataPath(testInstanceID)).NotTo(BeAnExistingFile())
+	})
+	It("fails deprovision, so that Cloud Controller retries it, when the record cannot be removed", func() {
+		Expect(provision().Code).To(Equal(http.StatusCreated))
+		b.removeRecord = func(string) error { return errors.New("metadata engine unavailable") }
+		w := call(b.deprovision, "")
+		Expect(w.Code).To(Equal(http.StatusInternalServerError))
+		Expect(w.Body.String()).To(ContainSubstring("remove instance record: metadata engine unavailable"))
+		Expect(b.metadataPath(testInstanceID)).To(BeAnExistingFile())
+		b.removeRecord = os.Remove
+		Expect(call(b.deprovision, "").Code).To(Equal(http.StatusOK))
+		Expect(b.metadataPath(testInstanceID)).NotTo(BeAnExistingFile())
+	})
+	It("treats a record that is already gone as removed", func() {
+		Expect(provision().Code).To(Equal(http.StatusCreated))
+		b.removeRecord = func(string) error { return os.ErrNotExist }
+		Expect(call(b.deprovision, "").Code).To(Equal(http.StatusOK))
+	})
 	It("rejects malformed IDs, requests, service and plan identifiers", func() {
 		for _, id := range []string{"../outside", "not-a-guid", "00000000-0000-0000-0000-00000000000/"} {
 			_, err := b.instancePath(id)
@@ -146,12 +174,28 @@ var _ = Describe("Service instance lifecycle", func() {
 		Expect(os.Mkdir(path, 0700)).To(Succeed())
 		runner := &fakes.FakeRunner{}
 		execute := func(args ...string) error { return runner.Run("juicefs", args...) }
-		Expect(removeJuiceFSDirectory(path, 4, execute)).NotTo(Succeed())
+		Expect(removeJuiceFSPath(path, 4, execute)).NotTo(Succeed())
 		_, args := runner.RunArgsForCall(0)
 		Expect(args).To(Equal([]string{"rmr", "--skip-trash", "--threads", "4", path}))
 		runner.RunStub = func(string, ...string) error { return os.RemoveAll(path) }
-		Expect(removeJuiceFSDirectory(path, 4, execute)).To(Succeed())
-		Expect(removeJuiceFSDirectory(path, 4, execute)).To(MatchError(os.ErrNotExist))
+		Expect(removeJuiceFSPath(path, 4, execute)).To(Succeed())
+		Expect(removeJuiceFSPath(path, 4, execute)).To(MatchError(os.ErrNotExist))
+		Expect(runner.RunCallCount()).To(Equal(2))
+	})
+	It("removes a record file with the same bounded, verified removal", func() {
+		record := b.metadataPath(testInstanceID)
+		Expect(b.writeInstanceMetadata(testInstanceID, &instanceMetadata{Plan: defaultPlans()[0], Ready: true})).To(Succeed())
+		runner := &fakes.FakeRunner{}
+		execute := func(args ...string) error { return runner.Run("juicefs", args...) }
+		err := removeJuiceFSPath(record, 4, execute)
+		Expect(err).To(MatchError(ContainSubstring("still exists")))
+		Expect(err).To(MatchError(ContainSubstring(record)))
+		_, args := runner.RunArgsForCall(0)
+		Expect(args).To(Equal([]string{"rmr", "--skip-trash", "--threads", "4", record}))
+		runner.RunStub = func(string, ...string) error { return os.Remove(record) }
+		Expect(removeJuiceFSPath(record, 4, execute)).To(Succeed())
+		Expect(record).NotTo(BeAnExistingFile())
+		Expect(removeJuiceFSPath(record, 4, execute)).To(MatchError(os.ErrNotExist))
 		Expect(runner.RunCallCount()).To(Equal(2))
 	})
 	It("passes quota limits to the launcher and skips unlimited plans", func() {

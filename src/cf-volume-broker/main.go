@@ -34,6 +34,7 @@ type broker struct {
 	password        string
 	publicURL       string
 	removeDirectory func(string) error
+	removeRecord    func(string) error
 	createDirectory func(string) error
 	cleanEmptyDirs  bool
 	plans           []plan
@@ -154,9 +155,13 @@ func configuredServer(configPath string, wait func(string, time.Duration) error)
 	if deletionThreads < 1 || deletionThreads > 255 {
 		return nil, errors.New("deletionThreads must be between 1 and 255")
 	}
-	b.removeDirectory = func(path string) error {
-		return removeJuiceFSDirectory(path, deletionThreads, execJuiceFS)
+	// The instance directory and the broker's own record both bypass trash, so
+	// deprovision returns their space without waiting for trash to expire.
+	removePath := func(path string) error {
+		return removeJuiceFSPath(path, deletionThreads, execJuiceFS)
 	}
+	b.removeDirectory = removePath
+	b.removeRecord = removePath
 	mountTimeout := time.Duration(cfg.Broker.MountReadyTimeout) * time.Second
 	if mountTimeout <= 0 {
 		mountTimeout = 60 * time.Second
@@ -347,11 +352,17 @@ func (b *broker) deprovision(w http.ResponseWriter, r *http.Request) {
 		remove = removeDirectory
 	}
 	if err := remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Printf("deprovision %s: remove instance directory: %v", r.PathValue("id"), err)
 		writeError(w, http.StatusInternalServerError, fmt.Sprintf("remove instance directory: %v", err))
 		return
 	}
-	if err := os.Remove(b.metadataPath(r.PathValue("id"))); err != nil && !errors.Is(err, os.ErrNotExist) {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	removeRecord := b.removeRecord
+	if removeRecord == nil {
+		removeRecord = os.Remove
+	}
+	if err := removeRecord(b.metadataPath(r.PathValue("id"))); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Printf("deprovision %s: remove instance record: %v", r.PathValue("id"), err)
+		writeError(w, http.StatusInternalServerError, fmt.Sprintf("remove instance record: %v", err))
 		return
 	}
 	if b.cleanEmptyDirs {
@@ -393,7 +404,11 @@ func removeDirectory(path string) error {
 	return os.RemoveAll(path)
 }
 
-func removeJuiceFSDirectory(path string, threads int, execute func(...string) error) error {
+// removeJuiceFSPath deletes a directory tree or a single file on the JuiceFS
+// mount with juicefs rmr --skip-trash, so the entries never enter trash. The
+// broker runs as root, which --skip-trash requires. A missing path returns an
+// os.ErrNotExist error without running rmr, because rmr fails for a missing entry.
+func removeJuiceFSPath(path string, threads int, execute func(...string) error) error {
 	if _, err := os.Lstat(path); err != nil {
 		return err
 	}
@@ -402,14 +417,15 @@ func removeJuiceFSDirectory(path string, threads int, execute func(...string) er
 	if err := execute("rmr", "--skip-trash", "--threads", strconv.Itoa(threads), path); err != nil {
 		return err
 	}
-	// rmr can log a controller-open error and still exit successfully. Keep the
-	// instance record until deletion is actually confirmed on the mount.
+	// rmr can log a controller-open error and still exit successfully. Report
+	// success only once the path is gone from the mount, so deprovision keeps the
+	// instance record and Cloud Controller retries.
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 		return nil
 	} else if err != nil {
 		return err
 	}
-	return errors.New("JuiceFS recursive deletion returned success but instance directory still exists")
+	return fmt.Errorf("JuiceFS recursive deletion returned success but %s still exists", path)
 }
 
 func (b *broker) metadataPath(id string) string {
