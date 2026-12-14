@@ -488,3 +488,18 @@ class MountDnsWaitTest < Minitest::Test
     end
   end
 end
+
+class BrokerStartTimeoutTest < Minitest::Test
+  def test_monit_allows_the_start_program_ninety_seconds
+    monit = File.read(File.join(ROOT, 'jobs', 'juicefs-broker', 'monit'))
+    assert_match(%r{start program "/var/vcap/jobs/juicefs-broker/bin/ctl start" with timeout 90 seconds$}, monit)
+  end
+
+  def test_default_mount_wait_stays_below_the_monit_start_timeout
+    spec = YAML.load_file(File.join(ROOT, 'jobs', 'juicefs-broker', 'spec'))
+    property = spec.fetch('properties').fetch('juicefs.broker.mount_ready_timeout')
+    assert_equal 80, property['default']
+    assert_operator property['default'], :<, 90
+    assert_includes property['description'], '90 second start timeout in the monit file'
+  end
+end
