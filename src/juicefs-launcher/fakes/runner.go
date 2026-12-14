@@ -9,6 +9,22 @@ import (
 )
 
 type FakeRunner struct {
+	OutputStub        func(string, []string, []string, <-chan os.Signal) ([]byte, error)
+	outputMutex       sync.RWMutex
+	outputArgsForCall []struct {
+		arg1 string
+		arg2 []string
+		arg3 []string
+		arg4 <-chan os.Signal
+	}
+	outputReturns struct {
+		result1 []byte
+		result2 error
+	}
+	outputReturnsOnCall map[int]struct {
+		result1 []byte
+		result2 error
+	}
 	RunStub        func(string, []string, []string, <-chan os.Signal) error
 	runMutex       sync.RWMutex
 	runArgsForCall []struct {
@@ -25,6 +41,83 @@ type FakeRunner struct {
 	}
 	invocations      map[string][][]interface{}
 	invocationsMutex sync.RWMutex
+}
+
+func (fake *FakeRunner) Output(arg1 string, arg2 []string, arg3 []string, arg4 <-chan os.Signal) ([]byte, error) {
+	var arg2Copy []string
+	if arg2 != nil {
+		arg2Copy = make([]string, len(arg2))
+		copy(arg2Copy, arg2)
+	}
+	var arg3Copy []string
+	if arg3 != nil {
+		arg3Copy = make([]string, len(arg3))
+		copy(arg3Copy, arg3)
+	}
+	fake.outputMutex.Lock()
+	ret, specificReturn := fake.outputReturnsOnCall[len(fake.outputArgsForCall)]
+	fake.outputArgsForCall = append(fake.outputArgsForCall, struct {
+		arg1 string
+		arg2 []string
+		arg3 []string
+		arg4 <-chan os.Signal
+	}{arg1, arg2Copy, arg3Copy, arg4})
+	stub := fake.OutputStub
+	fakeReturns := fake.outputReturns
+	fake.recordInvocation("Output", []interface{}{arg1, arg2Copy, arg3Copy, arg4})
+	fake.outputMutex.Unlock()
+	if stub != nil {
+		return stub(arg1, arg2, arg3, arg4)
+	}
+	if specificReturn {
+		return ret.result1, ret.result2
+	}
+	return fakeReturns.result1, fakeReturns.result2
+}
+
+func (fake *FakeRunner) OutputCallCount() int {
+	fake.outputMutex.RLock()
+	defer fake.outputMutex.RUnlock()
+	return len(fake.outputArgsForCall)
+}
+
+func (fake *FakeRunner) OutputCalls(stub func(string, []string, []string, <-chan os.Signal) ([]byte, error)) {
+	fake.outputMutex.Lock()
+	defer fake.outputMutex.Unlock()
+	fake.OutputStub = stub
+}
+
+func (fake *FakeRunner) OutputArgsForCall(i int) (string, []string, []string, <-chan os.Signal) {
+	fake.outputMutex.RLock()
+	defer fake.outputMutex.RUnlock()
+	argsForCall := fake.outputArgsForCall[i]
+	return argsForCall.arg1, argsForCall.arg2, argsForCall.arg3, argsForCall.arg4
+}
+
+func (fake *FakeRunner) OutputReturns(result1 []byte, result2 error) {
+	fake.outputMutex.Lock()
+	defer fake.outputMutex.Unlock()
+	fake.OutputStub = nil
+	fake.outputReturns = struct {
+		result1 []byte
+		result2 error
+	}{result1, result2}
+}
+
+func (fake *FakeRunner) OutputReturnsOnCall(i int, result1 []byte, result2 error) {
+	fake.outputMutex.Lock()
+	defer fake.outputMutex.Unlock()
+	fake.OutputStub = nil
+	if fake.outputReturnsOnCall == nil {
+		fake.outputReturnsOnCall = make(map[int]struct {
+			result1 []byte
+			result2 error
+		})
+	}
+	fake.outputReturnsOnCall[i] = struct {
+		result1 []byte
+		result2 error
+	}{result1, result2}
 }
 
 func (fake *FakeRunner) Run(arg1 string, arg2 []string, arg3 []string, arg4 <-chan os.Signal) error {

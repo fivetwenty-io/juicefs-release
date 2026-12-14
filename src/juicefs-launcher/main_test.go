@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -146,6 +149,60 @@ var _ = Describe("Launching JuiceFS", func() {
 			}
 			Expect(launch("format")).To(MatchError("stopped by terminated before juicefs config"))
 			Expect(runner.RunCallCount()).To(Equal(1))
+		})
+	})
+	Describe("compression of an existing filesystem", func() {
+		var logs *bytes.Buffer
+		BeforeEach(func() {
+			logs = &bytes.Buffer{}
+			log.SetOutput(logs)
+			DeferCleanup(func() { log.SetOutput(os.Stderr) })
+			cfg.Volume.Compression = "lz4"
+		})
+		It("reads the stored settings with the credentials of the format run, and stays quiet on a match", func() {
+			runner.OutputReturns([]byte(`{"Name":"volume","Compression":"lz4"}`), nil)
+			Expect(launch("format")).To(Succeed())
+			Expect(runner.OutputCallCount()).To(Equal(1))
+			executable, args, env, ch := runner.OutputArgsForCall(0)
+			Expect(executable).To(Equal("/var/vcap/packages/juicefs/bin/juicefs"))
+			Expect(args).To(Equal([]string{"config", "postgres://identity:@database.internal:5432/juicefs"}))
+			Expect(env).To(ContainElement("META_PASSWORD=db-secret"))
+			Expect(ch).To(Equal((<-chan os.Signal)(signals)))
+			Expect(logs.String()).To(BeEmpty())
+		})
+		It("logs one line when the filesystem was formatted with another algorithm", func() {
+			runner.OutputReturns([]byte(`{"Name":"volume","Compression":"zstd"}`), nil)
+			Expect(launch("format")).To(Succeed())
+			Expect(logs.String()).To(ContainSubstring(`configured compression "lz4" differs from the existing filesystem's compression "zstd"; the filesystem keeps "zstd" because JuiceFS cannot change compression after format`))
+			Expect(strings.Count(logs.String(), "\n")).To(Equal(1))
+		})
+		It("treats a stored empty algorithm as none", func() {
+			runner.OutputReturns([]byte(`{"Name":"volume"}`), nil)
+			Expect(launch("format")).To(Succeed())
+			Expect(logs.String()).To(ContainSubstring(`existing filesystem's compression "none"`))
+			cfg.Volume.Compression = "none"
+			logs.Reset()
+			Expect(launch("format")).To(Succeed())
+			Expect(logs.String()).To(BeEmpty())
+		})
+		It("does not fail the start when it cannot read the settings", func() {
+			runner.OutputReturns(nil, errors.New("metadata unavailable"))
+			Expect(launch("format")).To(Succeed())
+			Expect(logs.String()).To(ContainSubstring("cannot compare compression with the existing filesystem: juicefs config: metadata unavailable"))
+			runner.OutputReturns([]byte(`not json`), nil)
+			logs.Reset()
+			Expect(launch("format")).To(Succeed())
+			Expect(logs.String()).To(ContainSubstring("cannot compare compression with the existing filesystem: decode juicefs config output"))
+		})
+		It("does not read the settings when no compression is configured, the format failed, or the mode is not format", func() {
+			cfg.Volume.Compression = ""
+			Expect(launch("format")).To(Succeed())
+			cfg.Volume.Compression = "lz4"
+			runner.RunReturns(errors.New("backend unavailable"))
+			Expect(launch("format")).NotTo(Succeed())
+			runner.RunReturns(nil)
+			Expect(launch("mount")).To(Succeed())
+			Expect(runner.OutputCallCount()).To(BeZero())
 		})
 	})
 	It("mounts only the requested subdirectory in the foreground", func() {
