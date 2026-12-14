@@ -31,6 +31,11 @@ class RenderContext
   def render(job, template)
     ERB.new(File.read(File.join(ROOT, 'jobs', job, 'templates', template))).result(binding)
   end
+
+  # BOSH renders the monit file with the same ERB context as job templates.
+  def render_monit(job)
+    ERB.new(File.read(File.join(ROOT, 'jobs', job, 'monit'))).result(binding)
+  end
 end
 
 class CloudControllerLinkTemplatesTest < Minitest::Test
@@ -86,6 +91,19 @@ class VolumeLifecycleTemplatesTest < Minitest::Test
     assert $?.success?, 'rendered script is not valid bash'
   end
 
+  def test_stop_waits_for_the_client_before_detaching_and_killing_it
+    ctl = render('ctl.erb')
+    assert_valid_bash(ctl)
+    assert_includes ctl, 'STOP_TIMEOUT=120'
+    assert_includes ctl, "MOUNT_POINT='/var/vcap/data/juicefs-volume/mount'"
+    stop = ctl[ctl.index('  stop)')..]
+    term = stop.index('kill -TERM')
+    wait = stop.index('STOP_TIMEOUT', term)
+    detach = stop.index('umount -l', wait)
+    kill = stop.index('kill -KILL', detach)
+    assert term && wait && detach && kill, 'stop must TERM, wait, detach the mount, then KILL'
+  end
+
   def test_start_clears_a_stale_mount_before_creating_the_mount_point
     ctl = render('ctl.erb')
     assert_valid_bash(ctl)
@@ -97,6 +115,21 @@ class VolumeLifecycleTemplatesTest < Minitest::Test
     pre_start = render('pre-start.erb')
     assert_valid_bash(pre_start)
     refute_includes pre_start, '/var/vcap/data/juicefs-volume/mount', 'pre-start runs before stale mount cleanup'
+  end
+
+  def test_monit_stop_timeout_covers_the_ctl_stop_timeout
+    assert_includes RenderContext.new('juicefs-volume').render_monit('juicefs-volume'),
+      'stop program "/var/vcap/jobs/juicefs-volume/bin/ctl stop" with timeout 135 seconds'
+    custom = {'juicefs.volume.stop_timeout' => 200}
+    assert_includes render('ctl.erb', custom), 'STOP_TIMEOUT=200'
+    assert_includes RenderContext.new('juicefs-volume', custom).render_monit('juicefs-volume'), 'with timeout 215 seconds'
+  end
+
+  def test_stop_timeout_must_outlast_the_client_grace_period_and_fit_the_agent_stop_window
+    [30, 241, '120', nil].each do |value|
+      assert_raises(RuntimeError) { render('ctl.erb', 'juicefs.volume.stop_timeout' => value) }
+    end
+    assert_includes render('ctl.erb', 'juicefs.volume.stop_timeout' => 240), 'STOP_TIMEOUT=240'
   end
 
   def test_mount_point_is_shell_quoted
