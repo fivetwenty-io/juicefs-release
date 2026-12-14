@@ -138,3 +138,49 @@ class AzureTemplatesTest < Minitest::Test
     refute_includes RenderContext.new('juicefs-volume').render('juicefs-volume', 'mount.erb'), 'juicefs-launcher format'
   end
 end
+
+class TrashAndCompressionTemplatesTest < Minitest::Test
+  METADATA = {'type' => 'postgres', 'host' => 'database.internal', 'database' => 'juicefs', 'user' => 'identity', 'password' => 'secret'}
+  STORAGE = {'type' => 's3', 'bucket' => 'https://objects.example.com/juicefs', 'access_key' => 'key', 'secret_key' => 'secret'}
+
+  def render_volume(properties = {})
+    props = {'juicefs.metadata' => METADATA, 'juicefs.storage' => STORAGE}.merge(properties)
+    JSON.parse(RenderContext.new('juicefs-volume', props).render('juicefs-volume', 'config.json.erb'))['volume']
+  end
+
+  def render_format(properties = {})
+    database = FakeLink.new({'databases.port' => 5432, 'databases.roles' => [{'name' => 'juicefs', 'password' => 'secret'}]})
+    database.instances.first.address = '10.0.0.4'
+    blobstore = FakeLink.new({'blobstore.hostname' => 'blobstore.internal', 'blobstore.port' => 4443, 'blobstore.admin_users' => [{'username' => 'juicefs', 'password' => 'secret'}]})
+    links = {'postgres' => database, 'blobstore' => blobstore}
+    JSON.parse(RenderContext.new('format-volume', properties, links).render('format-volume', 'config.json.erb'))['volume']
+  end
+
+  def test_trash_is_off_and_new_filesystems_use_lz4_by_default
+    [render_volume, render_format].each do |volume|
+      assert_equal 0, volume['trashDays']
+      assert_equal 'lz4', volume['compression']
+    end
+  end
+
+  def test_mounter_and_format_errand_render_configured_settings
+    props = {'juicefs.volume.trash_days' => 7, 'juicefs.volume.compression' => 'zstd'}
+    [render_volume(props), render_format(props)].each do |volume|
+      assert_equal 7, volume['trashDays']
+      assert_equal 'zstd', volume['compression']
+    end
+    assert_equal 36500, render_volume('juicefs.volume.trash_days' => 36500)['trashDays']
+    assert_equal 'none', render_format('juicefs.volume.compression' => 'none')['compression']
+  end
+
+  def test_rejects_trash_days_and_compression_the_launcher_cannot_pass_to_juicefs
+    [-1, 36501, '7', 1.5, true, nil].each do |days|
+      assert_raises(RuntimeError, "trash_days #{days.inspect}") { render_volume('juicefs.volume.trash_days' => days) }
+      assert_raises(RuntimeError, "trash_days #{days.inspect}") { render_format('juicefs.volume.trash_days' => days) }
+    end
+    ['gzip', 'LZ4', '', nil, 4].each do |compression|
+      assert_raises(RuntimeError, "compression #{compression.inspect}") { render_volume('juicefs.volume.compression' => compression) }
+      assert_raises(RuntimeError, "compression #{compression.inspect}") { render_format('juicefs.volume.compression' => compression) }
+    end
+  end
+end

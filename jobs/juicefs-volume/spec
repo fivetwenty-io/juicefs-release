@@ -37,8 +37,14 @@ properties:
     description: Name of the shared volume.
     default: juicefs-poc
   juicefs.volume.initialize:
-    description: Initialize an unformatted filesystem in the mount launcher on the bootstrap instance, retrying until backends and any local proxy are ready. Existing filesystems are never updated.
+    description: Initialize an unformatted filesystem in the mount launcher on the bootstrap instance, retrying until backends and any local proxy are ready. On an existing filesystem it changes only the trash retention, to match juicefs.volume.trash_days; storage, compression and block size stay as they are.
     default: false
+  juicefs.volume.trash_days:
+    description: Days that removed files and the slices left behind by overwrites and compaction stay in JuiceFS trash before their space is freed (juicefs format and juicefs config --trash-days). 0 turns trash off, so space is freed as soon as data is removed. Applied by the instance that initializes the filesystem, to new and existing filesystems alike. Must be an integer from 0 to 36500.
+    default: 0
+  juicefs.volume.compression:
+    description: Block compression of a new filesystem (juicefs format --compress), one of lz4, zstd or none. JuiceFS cannot change the compression of an existing filesystem, so an existing filesystem keeps the setting it was formatted with.
+    default: lz4
   juicefs.volume.mount_point:
     description: FUSE mountpoint on the VM.
     default: /var/vcap/data/juicefs-volume/mount

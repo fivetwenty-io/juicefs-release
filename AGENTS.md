@@ -81,9 +81,11 @@ persistent disk holds separate objects, so scaling it would not create shared st
 
 JuiceFS metadata lives in Postgres, data blocks live in the WebDAV blobstore,
 and the singleton mount initializes missing metadata using `format --no-update`
-in its supervised mount launcher on `spec.bootstrap` before mounting (`juicefs.volume.initialize: true`). Existing filesystems are
-left unchanged; backend errors fail startup. CF mounts leave initialization
-disabled. Initialization cannot use `post-start`, because BOSH requires the
+in its supervised mount launcher on `spec.bootstrap` before mounting (`juicefs.volume.initialize: true`).
+The launcher passes `juicefs.volume.trash_days` and `juicefs.volume.compression` to
+`format`, then runs `config --trash-days --yes` so an existing filesystem converges
+on the retention. Compression of an existing filesystem is never changed. Backend
+errors fail startup. CF mounts leave initialization disabled. Initialization cannot use `post-start`, because BOSH requires the
 mount and broker to be healthy before running that hook.
 Each mount has its own ephemeral local cache. Configure the per-volume cache on
 Diego cells with `juicefs.driver.cache_size_mib`; see the
