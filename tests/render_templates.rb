@@ -159,6 +159,40 @@ class AzureTemplatesTest < Minitest::Test
     refute_includes RenderContext.new('juicefs-volume').render('juicefs-volume', 'mount.erb'), 'juicefs-launcher format'
   end
 
+  def mount_script(props = {}, bootstrap = true)
+    RenderContext.new('juicefs-volume', props, {}, bootstrap).render('juicefs-volume', 'mount.erb')
+  end
+
+  def syntax_ok?(script)
+    _out, _err, status = Open3.capture3('bash', '-n', stdin_data: script)
+    status.success?
+  end
+
+  def test_mount_script_initializes_with_retries_before_it_execs_the_mount
+    script = mount_script('juicefs.volume.initialize' => true)
+    assert syntax_ok?(script), 'bootstrap mount script is not valid bash'
+    format_call = %r{/var/vcap/packages/juicefs-launcher/bin/juicefs-launcher format \\\n\s+/var/vcap/jobs/juicefs-volume/config/config.json}
+    mount_call = 'exec /var/vcap/packages/juicefs-launcher/bin/juicefs-launcher mount /var/vcap/jobs/juicefs-volume/config/config.json'
+    assert_includes script, 'set -euo pipefail'
+    assert_includes script, 'for attempt in {1..60}'
+    assert_includes script, 'sleep 5'
+    assert_includes script, 'initialize.stderr.log'
+    assert_includes script, 'exit 1'
+    assert script =~ format_call, 'format call missing'
+    assert script.index(mount_call), 'mount exec missing'
+    assert_operator script =~ format_call, :<, script.index(mount_call)
+    assert_equal 1, script.scan(mount_call).size
+  end
+
+  def test_mount_script_only_mounts_when_it_does_not_initialize
+    [[{}, true], [{'juicefs.volume.initialize' => true}, false], [{'juicefs.volume.initialize' => false}, true]].each do |props, bootstrap|
+      script = mount_script(props, bootstrap)
+      assert syntax_ok?(script), "mount script is not valid bash for #{props} bootstrap=#{bootstrap}"
+      refute_includes script, 'juicefs-launcher format'
+      refute_includes script, 'for attempt'
+      assert_includes script, 'exec /var/vcap/packages/juicefs-launcher/bin/juicefs-launcher mount /var/vcap/jobs/juicefs-volume/config/config.json'
+    end
+  end
 end
 
 class VolumeDriverTemplatesTest < Minitest::Test
