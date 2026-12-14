@@ -1,6 +1,9 @@
 require 'erb'
 require 'json'
 require 'yaml'
+require 'open3'
+require 'tmpdir'
+require 'fileutils'
 require 'ostruct'
 require 'minitest/autorun'
 
@@ -136,5 +139,104 @@ class AzureTemplatesTest < Minitest::Test
     refute_includes bootstrap.render('juicefs-volume', 'pre-start.erb'), 'juicefs-launcher format'
     refute_includes RenderContext.new('juicefs-volume', props, {}, false).render('juicefs-volume', 'mount.erb'), 'juicefs-launcher format'
     refute_includes RenderContext.new('juicefs-volume').render('juicefs-volume', 'mount.erb'), 'juicefs-launcher format'
+  end
+end
+
+class BrokerControlScriptTest < Minitest::Test
+  # Renders ctl for the broker and runs it against stand-ins for findmnt, setsid,
+  # and the broker binary, with every path redirected into a temporary directory.
+  def sandbox(dir, mount_point:, timeout: nil, mounted: true)
+    props = {'juicefs.broker.password' => 'pw'}
+    props['juicefs.broker.mount_ready_timeout'] = timeout if timeout
+    link = FakeLink.new({'juicefs.volume.mount_point' => mount_point})
+    ctl = RenderContext.new('juicefs-broker', props, {'juicefs_mount' => link}).render('juicefs-broker', 'ctl.erb')
+    ctl = ctl.gsub('/var/vcap/sys/run', "#{dir}/run").gsub('/var/vcap/sys/log', "#{dir}/log").gsub('/var/vcap/packages/cf-volume-broker/bin', "#{dir}/bin")
+    FileUtils.mkdir_p(["#{dir}/bin", "#{dir}/stubs"])
+    File.write("#{dir}/bin/cf-volume-broker", "#!/bin/sh\nexec sleep 30\n")
+    File.write("#{dir}/stubs/findmnt", "#!/bin/sh\necho \"$*\" >> #{dir}/findmnt.calls\n#{mounted ? 'echo fuse.juicefs' : 'exit 0'}\n")
+    File.write("#{dir}/stubs/setsid", "#!/bin/sh\nexec \"$@\"\n")
+    File.write("#{dir}/ctl", ctl)
+    FileUtils.chmod(0o755, ["#{dir}/bin/cf-volume-broker", "#{dir}/stubs/findmnt", "#{dir}/stubs/setsid", "#{dir}/ctl"])
+    {'PATH' => "#{dir}/stubs:#{ENV['PATH']}"}
+  end
+
+  def wait_until(seconds = 10)
+    deadline = Time.now + seconds
+    sleep 0.1 until yield || Time.now > deadline
+    assert yield
+  end
+
+  def alive?(pid)
+    system('kill', '-0', pid, err: File::NULL)
+  end
+
+  def test_rendered_script_is_valid_bash
+    Dir.mktmpdir do |dir|
+      sandbox(dir, mount_point: '/mnt/juicefs')
+      _out, err, status = Open3.capture3('bash', '-n', "#{dir}/ctl")
+      assert status.success?, err
+    end
+  end
+
+  def test_start_returns_at_once_and_the_pidfile_holds_the_broker
+    Dir.mktmpdir do |dir|
+      env = sandbox(dir, mount_point: '/mnt/juicefs')
+      started = Time.now
+      _out, err, status = Open3.capture3(env, "#{dir}/ctl", 'start')
+      assert status.success?, err
+      assert_operator Time.now - started, :<, 3
+      pidfile = "#{dir}/run/juicefs-broker/juicefs-broker.pid"
+      wait_until { File.exist?(pidfile) && File.read(pidfile).strip =~ /\A\d+\z/ }
+      pid = File.read(pidfile).strip
+      assert alive?(pid), 'the pidfile pid is not running'
+      wait_until { File.exist?("/proc/#{pid}/cmdline") ? File.read("/proc/#{pid}/cmdline").include?('sleep') : true }
+      _out, err, stopped = Open3.capture3(env, "#{dir}/ctl", 'stop')
+      assert stopped.success?, err
+      wait_until { !alive?(pid) }
+    end
+  end
+
+  def test_start_returns_at_once_when_the_mount_is_missing_and_the_broker_gives_up
+    Dir.mktmpdir do |dir|
+      env = sandbox(dir, mount_point: '/mnt/juicefs', timeout: 1, mounted: false)
+      started = Time.now
+      _out, err, status = Open3.capture3(env, "#{dir}/ctl", 'start')
+      assert status.success?, err
+      assert_operator Time.now - started, :<, 3
+      log = "#{dir}/log/juicefs-broker/broker.stderr.log"
+      wait_until { File.exist?(log) && File.read(log).include?('JuiceFS root is not mounted') }
+      wait_until { !File.exist?("#{dir}/run/juicefs-broker/juicefs-broker.pid") }
+    end
+  end
+
+  def test_wait_lasts_for_the_configured_timeout
+    Dir.mktmpdir do |dir|
+      env = sandbox(dir, mount_point: '/mnt/juicefs', timeout: 1, mounted: false)
+      Open3.capture3(env, "#{dir}/ctl", 'start')
+      wait_until { !File.exist?("#{dir}/run/juicefs-broker/juicefs-broker.pid") }
+      # One check per tenth of a second for the timeout, then a final check.
+      assert_equal 11, File.read("#{dir}/findmnt.calls").lines.size
+    end
+  end
+
+  def test_mount_point_reaches_findmnt_unchanged
+    Dir.mktmpdir do |dir|
+      mount_point = "#{dir}/mount point$x\"'`id`"
+      env = sandbox(dir, mount_point: mount_point)
+      _out, err, status = Open3.capture3(env, "#{dir}/ctl", 'start')
+      assert status.success?, err
+      wait_until { File.exist?("#{dir}/findmnt.calls") }
+      assert_equal "-rn -o FSTYPE --target #{mount_point}\n", File.read("#{dir}/findmnt.calls").lines.first
+      Open3.capture3(env, "#{dir}/ctl", 'stop')
+    end
+  end
+
+  def test_ctl_does_not_accept_other_commands
+    Dir.mktmpdir do |dir|
+      env = sandbox(dir, mount_point: '/mnt/juicefs')
+      _out, err, status = Open3.capture3(env, "#{dir}/ctl", 'restart')
+      assert_equal 2, status.exitstatus
+      assert_includes err, 'Usage: ctl {start|stop}'
+    end
   end
 end

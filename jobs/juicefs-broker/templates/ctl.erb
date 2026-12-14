@@ -5,21 +5,40 @@ RUN_DIR=/var/vcap/sys/run/juicefs-broker
 LOG_DIR=/var/vcap/sys/log/juicefs-broker
 PIDFILE=${RUN_DIR}/juicefs-broker.pid
 
+<% require 'shellwords' %>
+MOUNT_POINT=<%= Shellwords.escape(link('juicefs_mount').p('juicefs.volume.mount_point')) %>
+MOUNT_READY_CHECKS=<%= p('juicefs.broker.mount_ready_timeout').to_i * 10 %>
+
+mounted() {
+  findmnt -rn -o FSTYPE --target "$MOUNT_POINT" | awk '$1 == "fuse.juicefs" { found=1 } END { exit !found }'
+}
+
 case "${1:-}" in
   start)
     install -d -m 0750 "$RUN_DIR" "$LOG_DIR"
-    for _ in {1..600}; do
-      if findmnt -rn -o FSTYPE --target "<%= link('juicefs_mount').p('juicefs.volume.mount_point') %>" | awk '$1 == "fuse.juicefs" { found=1 } END { exit !found }'; then break; fi
+    rm -f "$PIDFILE"
+    # Monit starts one program at a time and expects the pidfile soon after it
+    # runs, but the mount can appear late, for example while bosh-dns, which it
+    # needs, is queued behind this start. Wait for the mount in a detached
+    # process so that this start returns at once. The detached process execs the
+    # broker, so the pidfile holds the broker's pid.
+    setsid "$0" serve < /dev/null \
+      >> "$LOG_DIR/broker.stdout.log" 2>> "$LOG_DIR/broker.stderr.log" &
+    echo $! > "$PIDFILE"
+    ;;
+  serve)
+    # Started by "start" only. Gives up if the mount never appears, which lets
+    # monit start the broker again.
+    for _ in $(seq 1 "$MOUNT_READY_CHECKS"); do
+      if mounted; then break; fi
       sleep 0.1
     done
-    if ! findmnt -rn -o FSTYPE --target "<%= link('juicefs_mount').p('juicefs.volume.mount_point') %>" | awk '$1 == "fuse.juicefs" { found=1 } END { exit !found }'; then
+    if ! mounted; then
       echo 'JuiceFS root is not mounted' >&2
+      rm -f "$PIDFILE"
       exit 1
     fi
-    rm -f "$PIDFILE"
-    echo $$ > "$PIDFILE"
-    exec /var/vcap/packages/cf-volume-broker/bin/cf-volume-broker \
-      >> "$LOG_DIR/broker.stdout.log" 2>> "$LOG_DIR/broker.stderr.log"
+    exec /var/vcap/packages/cf-volume-broker/bin/cf-volume-broker
     ;;
   stop)
     if [ -s "$PIDFILE" ]; then
