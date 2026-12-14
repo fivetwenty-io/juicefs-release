@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -91,6 +93,14 @@ var _ = Describe("Service instance lifecycle", func() {
 		Expect(call(b.deprovision, "").Code).To(Equal(http.StatusOK))
 		Expect(removed).To(Equal([]string{filepath.Join(b.root, "cf-volumes", testInstanceID), b.metadataPath(testInstanceID)}))
 		Expect(b.metadataPath(testInstanceID)).NotTo(BeAnExistingFile())
+	})
+	It("logs that it removed the instance directory and record", func() {
+		Expect(provision().Code).To(Equal(http.StatusCreated))
+		var logged strings.Builder
+		log.SetOutput(&logged)
+		DeferCleanup(log.SetOutput, os.Stderr)
+		Expect(call(b.deprovision, "").Code).To(Equal(http.StatusOK))
+		Expect(logged.String()).To(ContainSubstring("deprovisioned " + testInstanceID + ": removed the instance directory and record"))
 	})
 	It("fails deprovision, so that Cloud Controller retries it, when the record cannot be removed", func() {
 		Expect(provision().Code).To(Equal(http.StatusCreated))

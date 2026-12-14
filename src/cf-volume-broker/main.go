@@ -371,6 +371,7 @@ func (b *broker) deprovision(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	log.Printf("deprovisioned %s: removed the instance directory and record", r.PathValue("id"))
 	writeJSON(w, http.StatusOK, map[string]any{})
 }
 
