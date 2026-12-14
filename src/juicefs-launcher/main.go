@@ -171,6 +171,66 @@ func reportCompressionDrift(runner command.Runner, configured, metaURL string, e
 	}
 }
 
+// maxGCThreads caps operator gc runs at the JuiceFS default. gc lists every
+// object in the shared bucket and deletes with this many workers, and higher
+// counts can exhaust DNS lookups against the object store.
+const maxGCThreads = 10
+
+// adminCommand builds an operator command against the configured filesystem.
+// It allows the read-only status and config views, and gc with a bounded
+// thread count, so operators need not assemble the metadata URL and secrets
+// themselves.
+func adminCommand(extra []string, metaURL string) ([]string, error) {
+	if len(extra) == 0 {
+		return nil, fmt.Errorf("admin requires status, config or gc")
+	}
+	sub, flags := extra[0], extra[1:]
+	args := []string{sub}
+	switch sub {
+	case "status":
+		for _, flag := range flags {
+			if flag != "--more" && flag != "-m" {
+				return nil, fmt.Errorf("admin status accepts only --more, not %q", flag)
+			}
+			args = append(args, "--more")
+		}
+	case "config":
+		if len(flags) != 0 {
+			return nil, fmt.Errorf("admin config only shows settings; change them through job properties")
+		}
+	case "gc":
+		threads := maxGCThreads
+		for i := 0; i < len(flags); i++ {
+			flag := flags[i]
+			value := ""
+			switch {
+			case flag == "--delete" || flag == "--compact":
+				args = append(args, flag)
+				continue
+			case flag == "--threads" || flag == "-p":
+				if i+1 >= len(flags) {
+					return nil, fmt.Errorf("admin gc %s requires a value", flag)
+				}
+				i++
+				value = flags[i]
+			case strings.HasPrefix(flag, "--threads="):
+				value = strings.TrimPrefix(flag, "--threads=")
+			default:
+				return nil, fmt.Errorf("admin gc accepts --delete, --compact and --threads N, not %q", flag)
+			}
+			n, err := strconv.Atoi(value)
+			if err != nil || n < 1 || n > maxGCThreads {
+				return nil, fmt.Errorf("admin gc threads must be 1 to %d, not %q", maxGCThreads, value)
+			}
+			threads = n
+		}
+		args = append(args, "--threads", strconv.Itoa(threads))
+	default:
+		return nil, fmt.Errorf("admin requires status, config or gc, not %q", sub)
+	}
+	return append(args, metaURL), nil
+}
+
 func metadataURL(cfg config) (string, error) {
 	m := cfg.Metadata
 	if m.Type == "" {
@@ -320,6 +380,12 @@ func runWith(mode, configPath string, runner command.Runner, signals <-chan os.S
 			return fmt.Errorf("quota requires instance path, capacity and inodes")
 		}
 		commands = [][]string{{"quota", "set", "--path", extra[0], "--capacity", extra[1], "--inodes", extra[2], metaURL}}
+	case "admin":
+		args, err := adminCommand(extra, metaURL)
+		if err != nil {
+			return err
+		}
+		commands = [][]string{args}
 	default:
 		return fmt.Errorf("unknown mode %q", mode)
 	}
@@ -350,8 +416,8 @@ func runWith(mode, configPath string, runner command.Runner, signals <-chan os.S
 }
 
 func main() {
-	if len(os.Args) < 3 || (os.Args[1] != "format" && os.Args[1] != "mount" && os.Args[1] != "quota") {
-		fmt.Fprintln(os.Stderr, "usage: juicefs-launcher format|mount|quota CONFIG.json [PATH CAPACITY INODES]")
+	if len(os.Args) < 3 || (os.Args[1] != "format" && os.Args[1] != "mount" && os.Args[1] != "quota" && os.Args[1] != "admin") {
+		fmt.Fprintln(os.Stderr, "usage: juicefs-launcher format|mount|quota|admin CONFIG.json [PATH CAPACITY INODES | status|config|gc ...]")
 		os.Exit(2)
 	}
 	if err := run(os.Args[1], os.Args[2], os.Args[3:]...); err != nil {

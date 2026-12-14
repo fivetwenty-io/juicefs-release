@@ -318,6 +318,38 @@ var _ = Describe("Launching JuiceFS", func() {
 		_, args, _, _ := runner.RunArgsForCall(0)
 		Expect(args[:8]).To(Equal([]string{"quota", "set", "--path", "/cf-volumes/instance", "--capacity", "2", "--inodes", "100"}))
 	})
+	DescribeTable("builds operator commands against the configured filesystem", func(extra []string, want []string) {
+		Expect(launch("admin", extra...)).To(Succeed())
+		executable, args, env, _ := runner.RunArgsForCall(0)
+		Expect(executable).To(Equal("/var/vcap/packages/juicefs/bin/juicefs"))
+		Expect(args).To(Equal(append(want, "postgres://identity:@database.internal:5432/juicefs")))
+		Expect(env).To(ContainElement("META_PASSWORD=db-secret"))
+	},
+		Entry("status", []string{"status"}, []string{"status"}),
+		Entry("status with the long option", []string{"status", "--more"}, []string{"status", "--more"}),
+		Entry("status with the short option", []string{"status", "-m"}, []string{"status", "--more"}),
+		Entry("config", []string{"config"}, []string{"config"}),
+		Entry("gc", []string{"gc"}, []string{"gc", "--threads", "10"}),
+		Entry("gc that deletes", []string{"gc", "--delete"}, []string{"gc", "--delete", "--threads", "10"}),
+		Entry("gc with fewer threads", []string{"gc", "--delete", "--threads", "4"}, []string{"gc", "--delete", "--threads", "4"}),
+		Entry("gc with options in any order", []string{"gc", "--compact", "--threads=1", "--delete"}, []string{"gc", "--compact", "--delete", "--threads", "1"}),
+		Entry("gc with the short threads option", []string{"gc", "-p", "10"}, []string{"gc", "--threads", "10"}),
+	)
+	DescribeTable("refuses operator commands that could change the filesystem or exhaust the object store", func(extra ...string) {
+		Expect(launch("admin", extra...)).NotTo(Succeed())
+		Expect(runner.RunCallCount()).To(BeZero())
+	},
+		Entry("no command"),
+		Entry("rmr", "rmr"),
+		Entry("destroy", "destroy"),
+		Entry("status of one session", "status", "--session", "1"),
+		Entry("config that changes a setting", "config", "--trash-days", "1"),
+		Entry("gc above the thread limit", "gc", "--threads", "20"),
+		Entry("gc with no threads", "gc", "--threads", "0"),
+		Entry("gc with a threads value that is not a number", "gc", "--threads=x"),
+		Entry("gc with a threads option that has no value", "gc", "--threads"),
+		Entry("gc with an unknown option", "gc", "--dry"),
+	)
 	It("rejects invalid operations and escaping paths before executing", func() {
 		Expect(launch("unknown")).NotTo(Succeed())
 		Expect(launch("quota", "/outside", "1", "2")).NotTo(Succeed())

@@ -92,6 +92,8 @@ Only the broker's full-root `juicefs-volume` mount runs the JuiceFS background
 jobs (`juicefs.volume.background_jobs`); cell driver mounts pass `--no-bgjob`
 unless `juicefs.driver.background_jobs` is set. See `docs/space-reclamation.md`
 for how deleted data frees object-store space.
+The launcher's `admin` mode runs `status`, `config`, and `gc` for operators against the
+rendered mount configuration, caps gc at 10 threads, and refuses every other command.
 Each mount has its own ephemeral local cache. Configure the per-volume cache on
 Diego cells with `juicefs.driver.cache_size_mib`; see the
 [runtime-config guide](deployment/runtime-configs/README.md#local-read-cache).

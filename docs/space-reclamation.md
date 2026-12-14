@@ -73,25 +73,25 @@ The cell's per-volume mounts run with `--no-bgjob`. They exist only while a boun
 
 ## Checking trash and reclaiming space
 
-Run these commands as root on the `juicefs-broker` VM. The `juicefs` CLI needs the metadata URL, and it reads the metadata password, the object store credentials, and the CA bundle from the environment, as `/var/vcap/packages/juicefs-launcher/bin/juicefs-launcher` passes them to each run. The rendered configuration at `/var/vcap/jobs/juicefs-volume/config/config.json` holds the values. Set `META_PASSWORD`, `ACCESS_KEY`, `SECRET_KEY`, and `SSL_CERT_FILE` from it in your shell, rather than on a command line, and build the metadata URL the way the launcher does, without the password in it.
+Run these commands as root on the `juicefs-broker` VM. The launcher's `admin` mode reads the mount's rendered configuration, so it passes the metadata password, the object store credentials, and the CA trust to `juicefs` without putting them on the command line. It accepts only `status`, `config`, and `gc`, and it refuses anything that could change the filesystem.
 
 ```sh
 bosh -d <deployment> ssh juicefs-broker/0
 sudo -i
-juicefs=/var/vcap/packages/juicefs/bin/juicefs
-meta=<metadata URL without the password>
+launcher=/var/vcap/packages/juicefs-launcher/bin/juicefs-launcher
+config=/var/vcap/jobs/juicefs-volume/config/config.json
 ```
 
 This shows the filesystem settings, including `TrashDays` and `Compression`, with secrets masked.
 
 ```sh
-$juicefs config "$meta"
+$launcher admin $config config
 ```
 
 This counts trash files, trash slices, and pending deletes. JuiceFS prints the counts as JSON under `Stat`, in the fields `TrashFileCount`, `TrashFileSize`, `TrashSliceCount`, `TrashSliceSize`, `PendingDeletedFileCount`, `PendingDeletedFileSize`, `PendingDeletedSliceCount`, and `PendingDeletedSliceSize`, with sizes in bytes. It leaves out any field whose value is zero, so a filesystem with nothing waiting shows none of them.
 
 ```sh
-$juicefs status --more "$meta"
+$launcher admin $config status --more
 ```
 
 This lists the trash directories, which are named by the UTC hour of deletion.
@@ -103,15 +103,15 @@ ls /var/vcap/data/juicefs-volume/mount/.trash/
 This checks how much the object store holds beyond what the metadata references, and it changes nothing.
 
 ```sh
-$juicefs gc "$meta"
+$launcher admin $config gc
 ```
 
 Adding `--delete` frees leaked objects, expired trash, delayed slices, and pending deletes.
 
 ```sh
-$juicefs gc --delete --threads 10 "$meta"
+$launcher admin $config gc --delete
 ```
 
-Keep `--threads` at 10, the JuiceFS default, because higher counts can exhaust DNS lookups against the object store. A gc run lists the whole bucket, so start it in a `tmux` or `screen` session and expect it to take a while on a large filesystem. It honors the current `TrashDays`, so with trash at `0` it empties all of the trash. It leaves objects written in the last hour alone, so a run straight after a large delete may report them as skipped.
+The launcher runs gc with 10 threads, the JuiceFS default, and rejects any higher count because higher counts can exhaust DNS lookups against the object store. A gc run lists the whole bucket, so start it in a `tmux` or `screen` session and expect it to take a while on a large filesystem. It honors the current `TrashDays`, so with trash at `0` it empties all of the trash. It leaves objects written in the last hour alone, so a run straight after a large delete may report them as skipped.
 
 After a large delete, an object store on a thin pool may also need a trim on its host before the pool shows the space as free.
