@@ -1,9 +1,36 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-<% if spec.bootstrap && p('juicefs.volume.initialize') %>
+<%
+  require 'shellwords'
+  if spec.bootstrap && p('juicefs.volume.initialize')
+    metadata = p('juicefs.metadata')
+    if_link('juicefs_volume') { |volume| metadata = volume.p('juicefs.metadata') }
+    meta_host = metadata.is_a?(Hash) ? metadata['host'].to_s : ''
+    # A literal address needs no lookup, and a linked proxy hides the real host.
+    meta_host = '' if meta_host =~ /\A[0-9.]+\z/ || meta_host.include?(':')
+    if_link('azure_postgres_proxy') { meta_host = '' }
+%>
 LOG_DIR=/var/vcap/sys/log/juicefs-volume
 install -d -m 0755 "$LOG_DIR"
+<% unless meta_host.empty? %>
+# When the VM boots, Monit can start this job before bosh-dns answers, so the
+# metadata host may not resolve yet. Wait up to 60 seconds for it before the
+# first format attempt, and then try anyway, because format retries on its own.
+META_HOST=<%= Shellwords.escape(meta_host) %>
+resolved=false
+for wait in {1..30}; do
+  if getent hosts "$META_HOST" > /dev/null 2>&1; then
+    resolved=true
+    break
+  fi
+  echo "waiting for DNS to resolve $META_HOST (attempt $wait of 30)" >> "$LOG_DIR/initialize.stderr.log"
+  sleep 2
+done
+if ! "$resolved"; then
+  echo "$META_HOST did not resolve within 60 seconds; trying format anyway" >> "$LOG_DIR/initialize.stderr.log"
+fi
+<% end %>
 # Monit can start the colocated proxy while we wait. Never update an existing volume.
 initialized=false
 for attempt in {1..60}; do
