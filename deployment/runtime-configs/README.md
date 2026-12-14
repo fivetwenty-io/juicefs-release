@@ -78,7 +78,7 @@ properties:
 ```
 
 Set `juicefs.driver.all_squash` to an empty string to turn the mapping off. Each
-ID must be from `1` to `2147483647`; JuiceFS replaces an ID of `0` with the
+ID must be from `1` to `2147483647`. JuiceFS replaces an ID of `0` with the
 `nobody` account. The setting takes effect when the driver mounts a volume.
 
 ### Background jobs

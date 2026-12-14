@@ -37,16 +37,16 @@ properties:
     description: Name of the shared volume.
     default: juicefs-poc
   juicefs.volume.initialize:
-    description: Initialize an unformatted filesystem in the mount launcher on the bootstrap instance, retrying until backends and any local proxy are ready. On an existing filesystem it changes only the trash retention, to match juicefs.volume.trash_days; storage, compression and block size stay as they are.
+    description: Initialize an unformatted filesystem in the mount launcher on the bootstrap instance, retrying until backends and any local proxy are ready. On an existing filesystem it changes only the trash retention, to match juicefs.volume.trash_days; storage, compression, and block size stay as they are.
     default: false
   juicefs.volume.trash_days:
-    description: Days that removed files and the slices left behind by overwrites and compaction stay in JuiceFS trash before their space is freed (juicefs format and juicefs config --trash-days). 0 turns trash off, so space is freed within seconds of removal, with the owner's hourly background job finishing anything the mount's delete slots could not take. Applied by the instance that initializes the filesystem, to new and existing filesystems alike. Must be an integer from 0 to 36500.
+    description: Days that removed files and the slices left behind by overwrites and compaction stay in JuiceFS trash before their space is freed (juicefs format and juicefs config --trash-days). 0 turns trash off, so space is freed within seconds of removal, with the hourly background job finishing anything the mount's delete slots could not take. Applied by the instance that initializes the filesystem, to new and existing filesystems alike. Must be an integer from 0 to 36500.
     default: 0
   juicefs.volume.compression:
-    description: Block compression of a new filesystem (juicefs format --compress), one of lz4, zstd or none. JuiceFS cannot change the compression of an existing filesystem, so an existing filesystem keeps the setting it was formatted with, and the launcher logs one line on start when this property differs from it.
+    description: Block compression of a new filesystem (juicefs format --compress), one of lz4, zstd, or none. JuiceFS cannot change the compression of an existing filesystem, so an existing filesystem keeps the setting it was formatted with, and the launcher logs one line on start when this property differs from it.
     default: lz4
   juicefs.volume.background_jobs:
-    description: Run the JuiceFS client background jobs on this mount. They expire trash, free delayed and leaked slices, finish deletes that other clients left pending, and clean up stale sessions. Keep exactly one long-running mount with this on, which is this one, and leave it off on the cell driver (juicefs.driver.background_jobs). Off passes --no-bgjob.
+    description: Run the JuiceFS client background jobs on this mount. They expire trash, free delayed and leaked slices, finish deletes that other clients left pending, and clean up stale sessions. Keep it on for exactly one long-running mount, which is normally this one, and leave it off on the cell driver (juicefs.driver.background_jobs). Off passes --no-bgjob.
     default: true
   juicefs.volume.mount_point:
     description: FUSE mountpoint on the VM.

@@ -22,5 +22,5 @@ properties:
     description: Days that removed files and the slices left behind by overwrites and compaction stay in JuiceFS trash before their space is freed. 0 turns trash off. Applied to new and existing filesystems. Must be an integer from 0 to 36500.
     default: 0
   juicefs.volume.compression:
-    description: Block compression of a new filesystem, one of lz4, zstd or none. An existing filesystem keeps the setting it was formatted with, because JuiceFS cannot change it.
+    description: Block compression of a new filesystem, one of lz4, zstd, or none. An existing filesystem keeps the setting it was formatted with, because JuiceFS cannot change it.
     default: lz4
