@@ -49,9 +49,10 @@ The driver mounts every volume with `juicefs mount --all-squash`, which
 presents all users on the cell to JuiceFS as one account. This keeps a create
 from failing with `EIO` when the caller's host uid is above `2147483647`, such as
 `4294967294`, because the SQL metadata engines store user and group IDs in a
-signed 32-bit column. The default account is `2000:2000`, the same as the
-broker's default `juicefs.broker.directory_uid` and `juicefs.broker.directory_gid`
-that own the instance directories. If you change either side, keep them equal:
+signed 32-bit column. The mapping is off by default. To turn it on, set the
+account to match the broker's `juicefs.broker.directory_uid` and
+`juicefs.broker.directory_gid`, which default to `2000` and own the instance
+directories. Whenever you set the mapping, keep both sides equal:
 
 ```yaml
 properties:
@@ -60,7 +61,7 @@ properties:
       all_squash: "3000:3000"
 ```
 
-Set `juicefs.driver.all_squash` to an empty string to turn the mapping off. Each
+Leave `juicefs.driver.all_squash` empty, its default, to keep the mapping off. Each
 ID must be from `1` to `2147483647`; JuiceFS replaces an ID of `0` with the
 `nobody` account. The setting takes effect when the driver mounts a volume.
 

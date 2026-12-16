@@ -113,9 +113,9 @@ class AzureTemplatesTest < Minitest::Test
     assert_equal @metadata, cfg['metadata']
   end
 
-  def test_driver_squashes_to_the_broker_directory_owner_by_default
+  def test_driver_squashing_is_off_unless_the_operator_sets_it
     render = ->(props) { JSON.parse(RenderContext.new('juicefs-volume-driver', props, {'juicefs_volume' => @volume}).render('juicefs-volume-driver', 'config.json.erb'))['volume'] }
-    assert_equal '2000:2000', render.call({})['allSquash']
+    assert_equal '', render.call({})['allSquash']
     assert_equal '3000:3001', render.call({'juicefs.driver.all_squash' => '3000:3001'})['allSquash']
     assert_equal '', render.call({'juicefs.driver.all_squash' => ''})['allSquash']
     assert_equal '2147483647:1', render.call({'juicefs.driver.all_squash' => '2147483647:1'})['allSquash']
