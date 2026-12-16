@@ -131,10 +131,12 @@ class VolumeLifecycleTemplatesTest < Minitest::Test
   end
 
   def test_stop_timeout_must_outlast_the_client_grace_period_and_fit_the_agent_stop_window
-    [30, 241, '120', nil].each do |value|
+    [30, 241, '120'].each do |value|
       assert_raises(RuntimeError) { render('ctl.erb', 'juicefs.volume.stop_timeout' => value) }
     end
     assert_includes render('ctl.erb', 'juicefs.volume.stop_timeout' => 240), 'STOP_TIMEOUT=240'
+    # BOSH treats a nil property as unset, so it takes the spec default.
+    assert_includes render('ctl.erb', 'juicefs.volume.stop_timeout' => nil), 'STOP_TIMEOUT=120'
   end
 
   def test_mount_point_is_shell_quoted
